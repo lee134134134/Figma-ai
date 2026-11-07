@@ -1,0 +1,17 @@
+{
+  "name": "@figma-ai/shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "设计文档类型、树操作、样式计算与 HTML/React 导出器（前后端共用契约）",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc --watch -p tsconfig.json",
+    "clean": "rm -rf dist"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3"
+  }
+}

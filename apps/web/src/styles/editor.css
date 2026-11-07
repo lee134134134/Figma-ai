@@ -1,0 +1,78 @@
+.home{height:100%;overflow:auto;background:#1e1e1e;padding:32px}
+.home-brand{max-width:900px;margin:0 auto 24px;display:flex;flex-direction:column;gap:10px}
+.home-logo{font-size:22px;font-weight:700;color:#e3e4e8}
+.home-sub{color:#9199a6;font-size:13px}
+.proj-grid{max-width:900px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.proj-card{background:#2c2c2c;border:1px solid #3a3a3d;border-radius:6px;padding:14px;cursor:pointer;position:relative}
+.proj-card:hover{border-color:#0d99ff}
+.proj-name{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;margin-bottom:6px}
+.proj-meta{color:#9199a6;font-size:11px}
+.proj-del{position:absolute;right:8px;top:8px;opacity:0}
+.proj-card:hover .proj-del{opacity:1}
+
+.editor-root{height:100%;display:flex;flex-direction:column;background:#1e1e1e;position:relative}
+.topbar{height:40px;min-height:40px;background:#2c2c2c;border-bottom:1px solid #3a3a3d;display:flex;align-items:center;gap:6px;padding:0 8px}
+.proj-name{background:transparent;border-color:transparent;width:140px;font-weight:600}
+.proj-name:focus{border-color:#0d99ff;background:#1e1e1e}
+.tabs{display:flex;align-items:center;gap:2px;flex:1;overflow:auto}
+.tab{padding:4px 10px;border-radius:4px;font-size:11px;color:#9199a6;cursor:pointer;white-space:nowrap}
+.tab:hover{background:#383838;color:#e3e4e8}
+.tab.active{background:#383838;color:#e3e4e8}
+.topbar-right{display:flex;align-items:center;gap:4px}
+.save-badge{font-size:11px;color:#9199a6;min-width:48px;text-align:center}
+.save-badge.saving{color:#0d99ff}.save-badge.error{color:#f55}
+.ai-progress{height:2px;background:#1e1e1e}.ai-progress div{height:100%;width:40%;background:#0d99ff;animation:ai-bar 1s linear infinite}
+@keyframes ai-bar{0%{transform:translateX(-100%)}100%{transform:translateX(350%)}}
+.rel{position:relative}
+
+.editor-body{flex:1;display:flex;min-height:0;overflow:hidden}
+.toolbar{width:40px;background:#2c2c2c;border-right:1px solid #3a3a3d;display:flex;flex-direction:column;align-items:center;padding:6px 0;gap:2px}
+.toolbar button{width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:4px;color:#9199a6}
+.toolbar button:hover{background:#383838;color:#e3e4e8}
+.toolbar button.active{background:#0d99ff22;color:#0d99ff}
+.panel{width:240px;background:#2c2c2c;display:flex;flex-direction:column;overflow:hidden}
+.panel.left{border-right:1px solid #3a3a3d}.panel.right{border-left:1px solid #3a3a3d;width:260px;overflow:auto}
+.panel-head{padding:8px 10px;font-size:11px;font-weight:600;color:#9199a6;text-transform:uppercase;letter-spacing:.5px;border-bottom:1px solid #3a3a3d}
+.layers{overflow:auto;flex:1;padding:4px 0}
+.layer-row{display:flex;align-items:center;gap:4px;height:26px;padding-right:6px;font-size:11px;cursor:default}
+.layer-row:hover{background:#383838}.layer-row.sel{background:#0d99ff33}
+.layer-icon{color:#9199a6;display:flex}.layer-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.layer-name-input{flex:1;min-width:0;height:20px;font-size:11px;padding:1px 4px}
+.prop-section{padding:8px 10px;border-bottom:1px solid #3a3a3d}
+.prop-title{font-size:10px;text-transform:uppercase;color:#9199a6;margin-bottom:6px;letter-spacing:.5px}
+.field{display:flex;align-items:center;gap:6px;margin-bottom:4px}
+.field span{color:#9199a6;font-size:11px;min-width:28px}
+.field input,.field select{flex:1;min-width:0;height:24px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.align-btns{display:flex;gap:4px;flex-wrap:wrap}
+.align-btns button{width:26px;height:26px;display:flex;align-items:center;justify-content:center;background:#1e1e1e;border:1px solid #3a3a3d;border-radius:4px}
+.align-btns button:hover{border-color:#0d99ff;color:#0d99ff}
+
+.canvas-wrap{flex:1;min-width:0;position:relative}
+.canvas-stage{position:absolute;inset:0;overflow:hidden;background-color:#1e1e1e;background-image:radial-gradient(#333 1px,transparent 1px);background-size:24px 24px}
+.canvas-inner{position:absolute;left:0;top:0}
+.canvas-empty{display:flex;align-items:center;justify-content:center;height:100%;color:#9199a6}
+[data-node-id]:hover{outline:1px solid rgba(13,153,255,.5)}
+.zoom-controls{position:absolute;right:12px;bottom:12px;display:flex;align-items:center;gap:2px;background:#2c2c2c;border:1px solid #3a3a3d;border-radius:6px;padding:2px}
+.zoom-controls button{height:24px;padding:0 8px;border-radius:4px;font-size:11px}
+.zoom-controls button:hover{background:#383838}
+.zoom-val{width:42px;height:22px;text-align:center;border:none;background:transparent;padding:0;font-size:11px}
+.zoom-pct{font-size:11px;color:#9199a6;margin-right:2px}
+
+.statusbar{height:24px;min-height:24px;background:#2c2c2c;border-top:1px solid #3a3a3d;display:flex;align-items:center;padding:0 10px;font-size:11px;color:#9199a6}
+
+.ai-panel{position:fixed;left:52px;bottom:36px;width:320px;background:#2c2c2c;border:1px solid #3a3a3d;border-radius:6px;padding:10px;z-index:200;box-shadow:0 8px 24px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:8px}
+.ai-head{display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:600}
+.ai-head span{display:flex;align-items:center;gap:6px}
+.model-pill{font-size:10px;background:#1e1e1e;border:1px solid #3a3a3d;border-radius:999px;padding:2px 8px;color:#9199a6;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.model-pill:hover{border-color:#0d99ff;color:#e3e4e8}
+.ai-modes{display:flex;gap:12px;font-size:11px;color:#9199a6}
+.ai-modes label{display:flex;align-items:center;gap:4px}
+
+.prov-card{border:1px solid #3a3a3d;border-radius:6px;padding:8px;background:#1e1e1e}
+.prov-card.active{border-color:#0d99ff}
+.prov-top{display:flex;align-items:center;justify-content:space-between;cursor:pointer;margin-bottom:6px}
+.prov-models{display:flex;flex-direction:column;gap:2px;font-size:11px;color:#9199a6;max-height:120px;overflow:auto}
+.prov-models label{display:flex;align-items:center;gap:6px;padding:2px 0}
+.prov-edit{margin-top:8px;display:flex;flex-direction:column;gap:6px}
+.prov-edit input{width:100%}

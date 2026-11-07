@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+dist
+**/dist
+.turbo
+**/.turbo
+.git
+postgres-data
+*.md
+.env
+docker-compose.yml
+Makefile
