@@ -1,18 +1,22 @@
-.home{height:100%;overflow:auto;background:#1e1e1e;padding:32px}
-.home-brand{max-width:900px;margin:0 auto 24px;display:flex;flex-direction:column;gap:10px}
-.home-logo{font-size:22px;font-weight:700;color:#e3e4e8}
-.home-sub{color:#9199a6;font-size:13px}
-.proj-grid{max-width:900px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
-.proj-card{background:#2c2c2c;border:1px solid #3a3a3d;border-radius:6px;padding:14px;cursor:pointer;position:relative}
-.proj-card:hover{border-color:#0d99ff}
-.proj-name{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;margin-bottom:6px}
+.home{height:100%;overflow:auto;background:#1e1e1e}
+.home-wrap{max-width:1180px;margin:0 auto;padding:56px 32px 32px}
+.home-brand{display:flex;flex-direction:column;align-items:flex-start;margin-bottom:24px}
+.home-logo{font-size:22px;font-weight:700;color:#e3e4e8;line-height:1.2}
+.home-sub{color:#9199a6;font-size:13px;margin-top:12px}
+.home-actions{margin-top:24px}
+.home-create{display:inline-flex;align-items:center;gap:6px;width:auto;padding:10px 16px;background:#0d99ff;color:#fff;border:none;border-radius:6px;font-size:13px;cursor:pointer}
+.home-create:hover{background:#18a0fb}
+.proj-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:20px;align-items:start}
+.proj-card{background:#2c2c2c;border:1px solid #3a3a3d;border-radius:6px;padding:14px;cursor:pointer;position:relative;height:auto;transition:border-color .15s ease,transform .15s ease}
+.proj-card:hover{border-color:#0d99ff;transform:translateY(-2px)}
+.proj-card-name{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;margin-bottom:6px;color:#e3e4e8}
 .proj-meta{color:#9199a6;font-size:11px}
 .proj-del{position:absolute;right:8px;top:8px;opacity:0}
 .proj-card:hover .proj-del{opacity:1}
 
 .editor-root{height:100%;display:flex;flex-direction:column;background:#1e1e1e;position:relative}
 .topbar{height:40px;min-height:40px;background:#2c2c2c;border-bottom:1px solid #3a3a3d;display:flex;align-items:center;gap:6px;padding:0 8px}
-.proj-name{background:transparent;border-color:transparent;width:140px;font-weight:600}
+.topbar .proj-name{background:transparent;border-color:transparent;width:140px;font-weight:600}
 .proj-name:focus{border-color:#0d99ff;background:#1e1e1e}
 .tabs{display:flex;align-items:center;gap:2px;flex:1;overflow:auto}
 .tab{padding:4px 10px;border-radius:4px;font-size:11px;color:#9199a6;cursor:pointer;white-space:nowrap}

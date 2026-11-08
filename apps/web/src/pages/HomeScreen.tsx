@@ -31,25 +31,27 @@ export function HomeScreen({ onOpen }: { onOpen: (id: string) => void }) {
 
   return (
     <div className="home">
-      <div className="home-brand">
-        <div className="home-logo">✦ Figma AI</div>
-        <div className="home-sub">一句话生成设计稿 · 拖拽编辑 · 一键导出 HTML / React</div>
-        <button className="primary" onClick={create}><Plus size={14} /> 新建项目</button>
-      </div>
-      {err && <div className="center-err"><p>{err}</p><button onClick={load}>重试</button></div>}
-      {list && !err && (
-        <div className="proj-grid">
-          {list.length === 0 && <div className="muted">还没有项目，点击上方新建</div>}
-          {list.map((p) => (
-            <div key={p.id} className="proj-card" onClick={() => onOpen(p.id)}>
-              <div className="proj-name"><FolderOpen size={16} /> {p.name}</div>
-              <div className="proj-meta">{p.pageCount ?? 0} 页 · {fmt(p.updatedAt || p.createdAt)}</div>
-              <button className="icon-btn proj-del" title="删除" onClick={(e) => { e.stopPropagation(); remove(p.id) }}><Trash2 size={14} /></button>
-            </div>
-          ))}
+      <div className="home-wrap">
+        <div className="home-brand">
+          <div className="home-logo">✦ Figma AI</div>
+          <div className="home-sub">一句话生成设计稿 · 拖拽编辑 · 一键导出 HTML / React</div>
+          <div className="home-actions"><button className="home-create" onClick={create}><Plus size={14} /> 新建项目</button></div>
         </div>
-      )}
-      {!list && !err && <div className="muted" style={{ padding: 24 }}>加载中…</div>}
+        {err && <div className="center-err"><p>{err}</p><button onClick={load}>重试</button></div>}
+        {list && !err && (
+          <div className="proj-grid">
+            {list.length === 0 && <div className="muted">还没有项目，点击上方新建</div>}
+            {list.map((p) => (
+              <div key={p.id} className="proj-card" onClick={() => onOpen(p.id)}>
+                <div className="proj-card-name"><FolderOpen size={16} /> {p.name}</div>
+                <div className="proj-meta">{p.pageCount ?? 0} 页 · {fmt(p.updatedAt || p.createdAt)}</div>
+                <button className="icon-btn proj-del" title="删除" onClick={(e) => { e.stopPropagation(); remove(p.id) }}><Trash2 size={14} /></button>
+              </div>
+            ))}
+          </div>
+        )}
+        {!list && !err && <div className="muted" style={{ padding: 24 }}>加载中…</div>}
+      </div>
     </div>
   )
 }
