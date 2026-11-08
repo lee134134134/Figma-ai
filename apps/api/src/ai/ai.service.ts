@@ -2,6 +2,7 @@ import { HttpException, Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { extractJsonLoose, normalizeDesignDoc } from '@figma-ai/shared'
 import type { DesignDoc } from '@figma-ai/shared'
+import { randomUUID } from 'node:crypto'
 import { Repository } from 'typeorm'
 import { AiSetting, AiSettingsData, AiOverrideConfig } from '../entities/ai-settings.entity'
 import { AiGenerateDto, AiSettingsDto } from './dto'
@@ -22,6 +23,9 @@ import {
 const COMPLETION_TIMEOUT_MS = 170_000
 const MODELS_DISCOVERY_TIMEOUT_MS = 4_000
 const MODELS_CACHE_MS = 5 * 60 * 1000
+
+/** OpenCode Go 会按 UA 判别客户端；用我们自己的身份而非通用 SDK 名（HTTP 头仅限 ASCII） */
+const CLIENT_UA = 'figma-ai-web/2.0 (+https://github.com/figma-ai/monorepo; local)'
 
 export interface ProviderSnapshot {
   id: string
@@ -173,10 +177,31 @@ export class AiService {
     )
     return {
       providers: snapshots,
-      active: {
-        provider: settings.activeProvider || 'opencode',
-        model: settings.activeModel || this.providerDef(settings.activeProvider).defaultModel,
-      },
+      active: this.describeActive(settings, defs, snapshots),
+    }
+  }
+
+  /** active 展示：存储值可用则尊重之；否则取第一个已配置的非本地 provider（Go 订阅优先） */
+  private describeActive(
+    settings: AiSettingsData,
+    defs: ProviderDef[],
+    snapshots: ProviderSnapshot[],
+  ): { provider: string; model: string } {
+    const stored = snapshots.find((s) => s.id === settings.activeProvider)
+    if (stored && stored.configured) {
+      const isLocal = defs.find((d) => d.id === stored.id)?.local === true
+      if (!isLocal || snapshots.every((s) => !s.configured || defs.find((d) => d.id === s.id)?.local)) {
+        return { provider: stored.id, model: settings.activeModel || stored.defaultModel }
+      }
+    }
+    const configured = snapshots.filter((s) => {
+      const isLocal = defs.find((d) => d.id === s.id)?.local === true
+      return s.configured && !isLocal
+    })
+    const pick = configured[0] || snapshots.find((s) => s.configured) || snapshots[0]
+    return {
+      provider: pick ? pick.id : settings.activeProvider || 'opencode-go',
+      model: pick ? pick.defaultModel || settings.activeModel || 'glm-5.3-flash' : settings.activeModel || 'glm-5.3-flash',
     }
   }
 
@@ -202,6 +227,8 @@ export class AiService {
       } else if (key) {
         headers.Authorization = `Bearer ${key}`
       }
+      headers['user-agent'] = CLIENT_UA
+      if (def.sessionHeader) headers['x-opencode-session'] = randomUUID()
       try {
         const res = await fetch(def.modelsUrl, { headers, signal: controller.signal })
         if (res.ok) {
@@ -233,34 +260,27 @@ export class AiService {
     usage?: unknown
   }> {
     const settings = await this.loadSettings()
-    const activeProviderId =
-      this.normalizeProviderId(dto.provider) || settings.activeProvider || 'opencode'
+    const requested = this.normalizeProviderId(dto.provider)
     const defs = this.effectiveDefs(settings)
-    const def = defs.find((d) => d.id === activeProviderId)
-    if (!def) {
-      throw new HttpException(
-        {
-          statusCode: 400,
-          message: '未知模型提供方，请先在"AI 模型"面板检查配置',
-          provider: activeProviderId,
-          model: dto.model || '',
-        },
-        400,
-      )
-    }
-    const model =
-      dto.model ||
-      (dto.provider ? def.defaultModel : settings.activeModel) ||
-      def.defaultModel
 
-    const { key } = resolveProviderKey(def, settings.overrides?.[def.id])
-    if (!key && !def.local) {
+    // 候选 provider 链：显式指定 > 存储的 active > 内置顺序（Go 订阅 → 控制台 → NVIDIA 兜底）
+    const chainIds = requested
+      ? [requested]
+      : [settings.activeProvider, 'opencode-go', 'opencode', 'nvidia', 'openai', 'deepseek'].filter(
+          (v, i, arr) => Boolean(v) && arr.indexOf(v) === i,
+        )
+    const usable = chainIds
+      .map((id) => defs.find((d) => d.id === id))
+      .filter((d): d is ProviderDef => Boolean(d))
+      .filter((d) => resolveProviderKey(d, settings.overrides?.[d.id]).key !== null || d.local === true)
+    if (!usable.length) {
       throw new HttpException(
         {
           statusCode: 400,
-          message: '未配置该模型的访问密钥：请在右上角"AI 模型"面板填写，或设置环境变量',
-          provider: def.id,
-          model,
+          message:
+            '未检测到任何可用密钥：请在右上角“AI 模型”面板填写，或设置环境变量（OPENCODE_GO_API_KEY 等）',
+          provider: requested || settings.activeProvider || '',
+          model: dto.model || '',
         },
         400,
       )
@@ -273,45 +293,100 @@ export class AiService {
       : buildCreateUserMessage(dto.prompt, dto.width)
 
     const startedAt = Date.now()
-    let content: string
+    const tried = new Set<string>()
+    let doc: DesignDoc | null = null
     let usage: unknown
-    try {
-      const { text, rawUsage } = await this.callUpstream(def, key, model, system, userMessage)
-      content = text
-      usage = rawUsage
-    } catch (err) {
-      if (err instanceof HttpException) throw err
-      const summary = err instanceof Error ? err.message : String(err)
+    let usedProvider: ProviderDef | null = null
+    let usedModel = ''
+    let lastErr: unknown = null
+    let lastRaw = ''
+
+    // 自动降级：同一 provider 内先按模型梯子尝试（限额时切免费），再换下一个 provider；
+    // 模型输出无法解析为设计稿也视为该次失败（免费推理模型输出不稳定）
+    outer: for (const def of usable) {
+      const firstModel =
+        dto.model ||
+        (def.id === settings.activeProvider && settings.activeModel
+          ? settings.activeModel
+          : def.defaultModel)
+      const ladder: string[] = [firstModel]
+      if (def.limitFallbackModel && def.limitFallbackModel !== firstModel) ladder.push(def.limitFallbackModel)
+      for (const m of def.fallbackModels) {
+        if (!ladder.includes(m) && ladder.length < 4) ladder.push(m)
+      }
+      for (let mi = 0; mi < ladder.length; mi++) {
+        if (tried.size >= 8) break outer
+        const model = ladder[mi] as string
+        const sig = `${def.id}|${model}`
+        if (tried.has(sig)) continue
+        tried.add(sig)
+        const { key } = resolveProviderKey(def, settings.overrides?.[def.id])
+        if (!key && !def.local) continue outer
+        // 解析失败时对同一模型重试一次（免费推理模型输出不稳定），仍不行才降级
+        let parseRetries = 0
+        let advance = false
+        while (!advance) {
+          try {
+            const { text, rawUsage } = await this.callUpstream(def, key, model, system, userMessage)
+            try {
+              doc = normalizeDesignDoc(parseModelJson(text))
+            } catch {
+              lastRaw = text
+              lastErr = new HttpException(
+                {
+                  statusCode: 422,
+                  message: `模型(${def.id}/${model})返回内容无法解析为设计稿，正在尝试下一个模型/提供方`,
+                  provider: def.id,
+                  model,
+                },
+                422,
+              )
+              if (parseRetries < 1) {
+                parseRetries++
+                continue
+              }
+              advance = true
+              continue
+            }
+            usage = rawUsage
+            usedProvider = def
+            usedModel = model
+            break outer
+          } catch (err) {
+            if (err instanceof HttpException && err.getStatus() === 502) {
+              lastErr = err
+              advance = true
+              continue // 限额/过期/上游不可用 → 下一模型或下一 provider
+            }
+            throw err
+          }
+        }
+      }
+    }
+
+    if (!doc || !usedProvider) {
+      if (lastErr instanceof HttpException) {
+        const payload = lastErr.getResponse() as Record<string, unknown>
+        if (lastRaw && payload.statusCode === 422) payload.raw = lastRaw.slice(0, 400)
+        throw new HttpException(payload, lastErr.getStatus())
+      }
       throw new HttpException(
         {
           statusCode: 502,
-          message: `模型调用失败(${summary})：可换个模型或稍后重试`,
-          provider: def.id,
-          model,
+          message: '模型调用失败：所有候选均不可用，稍后重试或检查密钥',
+          provider: requested || settings.activeProvider || '',
+          model: dto.model || '',
         },
         502,
       )
     }
 
-    try {
-      const parsed = parseModelJson(content)
-      const doc = normalizeDesignDoc(parsed)
-      return {
-        doc,
-        provider: def.id,
-        model,
-        elapsedMs: Date.now() - startedAt,
-        usage,
-      }
-    } catch {
-      throw new HttpException(
-        {
-          statusCode: 422,
-          message: '模型未返回有效设计稿 JSON，请重试或换模型',
-          raw: content.slice(0, 400),
-        },
-        422,
-      )
+    return {
+      doc,
+      provider: usedProvider.id,
+      model: usedModel,
+      elapsedMs: Date.now() - startedAt,
+      usage,
     }
   }
 
@@ -354,6 +429,8 @@ export class AiService {
         max_tokens: 8000,
       }
     }
+    headers['user-agent'] = CLIENT_UA
+    if (def.sessionHeader) headers['x-opencode-session'] = randomUUID()
     try {
       const res = await fetch(url, {
         method: 'POST',
@@ -445,10 +522,10 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 function defaultsSettings(): AiSettingsData {
-  const provider = process.env.AI_PROVIDER || 'opencode'
+  const provider = process.env.AI_PROVIDER || 'opencode-go'
   return {
     activeProvider: provider,
-    activeModel: process.env.AI_MODEL || 'glm-5.3-flash-free',
+    activeModel: process.env.AI_MODEL || 'glm-5.3-flash',
     overrides: {},
   }
 }

@@ -33,6 +33,7 @@ services:
     # 可选零配置：复用本机 opencode CLI 登录态密钥（文件存在时生效）
     volumes:
       - ${HOME}/.local/share/opencode/auth.json:/root/.local/share/opencode/auth.json:ro
+      - ./.run/figma-ai-credentials.json:/root/.local/share/opencode/figma-ai-credentials.json:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O- http://localhost:3001/api/health || exit 1"]
       interval: 10s

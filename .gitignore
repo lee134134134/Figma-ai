@@ -7,3 +7,4 @@ postgres-data/
 .DS_Store
 coverage/
 .snapshots/
+.run/

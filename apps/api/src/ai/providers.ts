@@ -18,6 +18,10 @@ export interface ProviderDef {
   fallbackModels: string[]
   /** 本地服务（如 Ollama），无需密钥即视为已配置 */
   local?: boolean
+  /** OpenCode Go 类网关：请求需携带 x-opencode-session 会话头 + 自定义 UA */
+  sessionHeader?: boolean
+  /** 命中配额/地区限制时的优先替补模型（通常是免费模型） */
+  limitFallbackModel?: string
 }
 
 /** NOTE: baseUrl 仅是出厂默认值，数据库 settings.overrides 可覆盖 */
@@ -38,6 +42,25 @@ export const DEFAULT_PROVIDERS: ProviderDef[] = [
       'gpt-6-sol',
       'claude-sonnet-5',
     ],
+  },
+  {
+    id: 'opencode-go',
+    label: 'OpenCode Go 订阅',
+    type: 'openai-compat',
+    baseUrl: process.env.OPENCODE_GO_BASE_URL || 'https://opencode.ai/inference/go/openai/v1',
+    modelsUrl: process.env.OPENCODE_GO_MODELS_URL || 'https://opencode.ai/inference/go/v1/models',
+    envKey: 'OPENCODE_GO_API_KEY',
+    defaultModel: 'glm-5.3-flash',
+    fallbackModels: [
+      'glm-5.3-flash',
+      'deepseek-v4.1-flash',
+      'qwen3.8-flash',
+      'longcat-2.0',
+      'glm-5.3-flash-free',
+      'iceman-contributor-free',
+    ],
+    sessionHeader: true,
+    limitFallbackModel: 'iceman-contributor-free',
   },
   {
     id: 'openai',
@@ -68,6 +91,16 @@ export const DEFAULT_PROVIDERS: ProviderDef[] = [
     envKey: 'DEEPSEEK_API_KEY',
     defaultModel: 'deepseek-chat',
     fallbackModels: ['deepseek-chat', 'deepseek-reasoner'],
+  },
+  {
+    id: 'nvidia',
+    label: 'NVIDIA NIM',
+    type: 'openai-compat',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    modelsUrl: 'https://integrate.api.nvidia.com/v1/models',
+    envKey: 'NVIDIA_API_KEY',
+    defaultModel: 'deepseek-ai/deepseek-v4.1-flash',
+    fallbackModels: ['deepseek-ai/deepseek-v4.1-flash', '01-ai/yi-large'],
   },
   {
     id: 'ollama',
@@ -101,9 +134,13 @@ export function resolveProviderKey(def: ProviderDef, override?: AiOverrideConfig
     const envValue = process.env[def.envKey]
     if (typeof envValue === 'string' && envValue.trim() !== '') return { key: envValue.trim(), source: 'env' }
   }
-  if (def.id === 'opencode') {
-    const authKey = findOpencodeAuthKey()
-    if (authKey) return { key: authKey, source: 'authfile' }
+  if (def.id === 'opencode' || def.id === 'opencode-go') {
+    // opencode CLI 的现网凭据（Go 订阅 oc_sk_ / 控制台 OAuth access）——零配置自动接入
+    const cli = findOpencodeCliCredentials().get(def.id)
+    if (cli) return { key: cli, source: 'authfile' }
+    // 旧版 auth.json（sk- 个人 API key，可能已过期）
+    const legacy = def.id === 'opencode' ? findOpencodeAuthKey() : null
+    if (legacy) return { key: legacy, source: 'authfile' }
   }
   return { key: null, source: null }
 }
@@ -127,6 +164,48 @@ export function findOpencodeAuthKey(): string | null {
   }
   authKeyCache = { value: found, at: Date.now() }
   return found
+}
+
+/** ------------------------------------------------------------------
+ *  opencode CLI 凭据导出文件（`opencode auth export` 产物，v2 存于
+ *  opencode.db，无法直接读；由 deploy.sh 导出为 JSON 并只读挂载进容器）。
+ *  形如 [{integrationID:'opencode-go',active:true,value:{type:'key',key:'oc_sk_…'}},
+ *        {integrationID:'opencode',value:{type:'oauth',access:'st_…',expires}}]
+ *  永不打印/返回密钥内容之外的信息；异常一律静默。
+ *  ------------------------------------------------------------------ */
+let cliCredCache: { value: Map<string, string>; at: number } | null = null
+
+export function findOpencodeCliCredentials(): Map<string, string> {
+  if (cliCredCache && Date.now() - cliCredCache.at < AUTH_CACHE_MS) return cliCredCache.value
+  const map = new Map<string, string>()
+  try {
+    const file = process.env.OPENCODE_CREDENTIALS_FILE || path.join(os.homedir(), '.local/share/opencode/figma-ai-credentials.json')
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'))
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (!isRecordLike(item)) continue
+        const rec = item as Record<string, unknown>
+        const id = typeof rec.integrationID === 'string' ? rec.integrationID : ''
+        if (!id || rec.active === false) continue
+        const value = rec.value
+        if (!isRecordLike(value)) continue
+        if (value.type === 'key' && isApiKeyString(value.key)) map.set(id, value.key)
+        else if (value.type === 'oauth' && isApiKeyString(value.access)) map.set(id, value.access)
+      }
+    }
+  } catch {
+    /* 导出文件不存在/损坏 → 忽略 */
+  }
+  cliCredCache = { value: map, at: Date.now() }
+  return map
+}
+
+function isRecordLike(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+function isApiKeyString(v: unknown): v is string {
+  return typeof v === 'string' && v.length >= 16 && !v.startsWith('ya29.')
 }
 
 /**
