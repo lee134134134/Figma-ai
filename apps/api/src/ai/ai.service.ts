@@ -466,14 +466,14 @@ function normalizeSettings(raw: unknown): AiSettingsData {
   return settings
 }
 
-// 供启动日志使用（只透出布尔与来源，不打印密钥内容）
-export function describeEnvKeyStatus(): { id: string; hasKey: boolean; viaAuthFile: boolean }[] {
+// 供启动日志使用（只透出布尔与来源，不打印密钥内容）；与 /api/ai/providers 的解析链完全一致
+export function describeEnvKeyStatus(): { id: string; hasKey: boolean; keySource: string }[] {
   return DEFAULT_PROVIDERS.map((def) => {
-    const envValue = def.envKey ? process.env[def.envKey] : null
+    const resolved = resolveProviderKey(def)
     return {
       id: def.id,
-      hasKey: (typeof envValue === 'string' && envValue.trim() !== '') || def.local === true,
-      viaAuthFile: def.id === 'opencode' && !envValue && findOpencodeAuthKey() !== null,
+      hasKey: resolved.key !== null || def.local === true,
+      keySource: resolved.source ?? (def.local === true ? 'local' : 'none'),
     }
   })
 }

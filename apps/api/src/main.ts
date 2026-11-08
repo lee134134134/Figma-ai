@@ -22,11 +22,7 @@ async function bootstrap(): Promise<void> {
 
   // 启动日志：各 provider 密钥来源布尔（绝不打印密钥内容）
   for (const status of describeEnvKeyStatus()) {
-    console.log(
-      `[api] provider ${status.id}: hasKey=${status.hasKey}${
-        status.viaAuthFile ? ' (来自 opencode auth.json)' : ''
-      }`,
-    )
+    console.log(`[api] provider ${status.id}: hasKey=${status.hasKey} (source=${status.keySource})`)
   }
   try {
     const snapshot = await app.get(AiService).getProviders()
