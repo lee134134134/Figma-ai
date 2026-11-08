@@ -35,7 +35,7 @@
 .toolbar button:hover{background:#383838;color:#e3e4e8}
 .toolbar button.active{background:#0d99ff22;color:#0d99ff}
 .panel{width:240px;background:#2c2c2c;display:flex;flex-direction:column;overflow:hidden}
-.panel.left{border-right:1px solid #3a3a3d}.panel.right{border-left:1px solid #3a3a3d;width:260px;overflow:auto}
+.panel.left{border-right:1px solid #3a3a3d}.panel.right{border-left:1px solid #3a3a3d;width:260px;overflow-y:auto;overflow-x:hidden}
 .panel-head{padding:8px 10px;font-size:11px;font-weight:600;color:#9199a6;text-transform:uppercase;letter-spacing:.5px;border-bottom:1px solid #3a3a3d}
 .layers{overflow:auto;flex:1;padding:4px 0}
 .layer-row{display:flex;align-items:center;gap:4px;height:26px;padding-right:6px;font-size:11px;cursor:default}
@@ -44,10 +44,17 @@
 .layer-name-input{flex:1;min-width:0;height:20px;font-size:11px;padding:1px 4px}
 .prop-section{padding:8px 10px;border-bottom:1px solid #3a3a3d}
 .prop-title{font-size:10px;text-transform:uppercase;color:#9199a6;margin-bottom:6px;letter-spacing:.5px}
-.field{display:flex;align-items:center;gap:6px;margin-bottom:4px}
-.field span{color:#9199a6;font-size:11px;min-width:28px}
-.field input,.field select{flex:1;min-width:0;height:24px}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.field{display:flex;align-items:center;gap:6px;margin-bottom:4px;min-width:0}
+.field span{color:#9199a6;font-size:11px;min-width:28px;flex:none}
+/* width:0 → 数字输入框的 size 默认宽度不再作为 min-content 把 grid 轨道顶爆 */
+.field input,.field select{flex:1 1 0;width:0;min-width:0;height:24px}
+.field input[type=range]{padding:0}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px}
+/* 无样式的旧类补齐：描边色/填充/文本颜色行与整行输入框 */
+.row{display:flex;align-items:center;gap:6px;margin-bottom:4px;min-width:0}
+.lbl{color:#9199a6;font-size:11px;min-width:28px;flex:none}
+input[type=color]{flex:none;width:30px;height:24px;padding:1px 2px;background:#1e1e1e;border:1px solid #3a3a3d;border-radius:4px;cursor:pointer}
+.full-input{display:block;width:100%;min-width:0}
 .align-btns{display:flex;gap:4px;flex-wrap:wrap}
 .align-btns button{width:26px;height:26px;display:flex;align-items:center;justify-content:center;background:#1e1e1e;border:1px solid #3a3a3d;border-radius:4px}
 .align-btns button:hover{border-color:#0d99ff;color:#0d99ff}
