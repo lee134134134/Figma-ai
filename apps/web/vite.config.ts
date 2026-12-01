@@ -2,6 +2,9 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'node:path'
 
+const apiPort = process.env.API_PORT ?? '3001'
+const webPort = Number(process.env.WEB_PORT ?? 5173)
+
 export default defineConfig({
   plugins: [react()],
   resolve: {
@@ -10,9 +13,9 @@ export default defineConfig({
     ],
   },
   server: {
-    port: 5173,
+    port: webPort,
     proxy: {
-      '/api': { target: 'http://localhost:3001', changeOrigin: true },
+      '/api': { target: `http://localhost:${apiPort}`, changeOrigin: true },
     },
   },
   build: {

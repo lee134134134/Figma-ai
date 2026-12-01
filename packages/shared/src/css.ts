@@ -60,10 +60,19 @@ export function computePosition(n: DesignNode, withOffset = true): StyleMap {
   }
 }
 
+/** 无单位数值属性（其余数字属性在纯 CSS 输出中补 px） */
+const UNITLESS = new Set(['opacity', 'fontWeight', 'lineHeight', 'zIndex', 'order', 'flex', 'flexGrow', 'flexShrink'])
+
 /** camelCase key → kebab-case（输出纯 CSS 用） */
 export function toCssText(style: StyleMap): string {
   const kebab = (k: string) => k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)
   return Object.entries(style)
-    .map(([k, v]) => `${kebab(k)}:${typeof v === 'number' ? v : String(v).replace(/"/g, "'")}`)
+    .map(([k, v]) => {
+      const value =
+        typeof v === 'number' && !UNITLESS.has(k)
+          ? `${v}px`
+          : String(v).replace(/"/g, "'")
+      return `${kebab(k)}:${value}`
+    })
     .join(';')
 }
