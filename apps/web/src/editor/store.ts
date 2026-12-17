@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { DesignDoc } from '@figma-ai/shared'
+import type { DesignDoc } from '@runui-ai/shared'
 
 export type Tool = 'select' | 'frame' | 'text' | 'rect' | 'ellipse' | 'image'
 export type Saving = 'idle' | 'saving' | 'saved' | 'error'

@@ -53,7 +53,7 @@ export function exportReact(doc: DesignDoc, options?: { componentName?: string }
   }
   const body = doc.nodes.map((n) => jsx(n, '      ')).filter(Boolean).join('\n')
   return `/**
- * 由 ${'Figma AI'} 导出的 React 组件
+ * 由 ${'RunUI AI'} 导出的 React 组件
  * 来源页面：${doc.name}
  * 布局为与画布一致的绝对定位实现，可继续自行重构为响应式。
  */

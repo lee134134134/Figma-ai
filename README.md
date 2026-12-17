@@ -1,11 +1,11 @@
-# Figma AI · 在线设计 monorepo
+# RunUI AI · 在线设计 monorepo
 
-一句话生成设计稿 → 像用 Figma 一样在线拖拽编辑 → 一键导出 HTML / React 代码。
+一句话生成设计稿 → 在线自由拖拽编辑 → 一键导出 HTML / React 代码。
 AI 自动使用 opencode2 的大模型：优先 **OpenCode Go 订阅**（`opencode-go` provider，带会话头直连 Go 网关；付费额度触顶自动换免费模型），其次 opencode 控制台，再往后 NVIDIA NIM 兜底；并可在网页 ⓘ"AI 模型"面板里零重启无缝切换（OpenAI / Anthropic / DeepSeek / NVIDIA / Ollama / 自定义网关）。
 
 ```
 ├── apps/
-│   ├── api        # NestJS 10 + TypeORM/Postgres：项目/页面 CRUD、AI 网关抽象（opencode/OpenAI 兼容、Anthropic 协议）
+│   ├── api        # NestJS 10 + Prisma/Postgres：项目/页面 CRUD、AI 网关抽象（opencode/OpenAI 兼容、Anthropic 协议）
 │   └── web        # React 18 + Vite + zustand：无限画布编辑器、图层/属性面板、AI 生成面板、导出
 ├── packages/
 │   └── shared     # 设计文档(DesignDoc)契约、树操作、样式计算、HTML/React 导出器、AI 输出规范化
@@ -25,7 +25,7 @@ make up                # = docker compose up -d --build
 # 打开 http://localhost:3000
 ```
 
-首次启动自动建库建表并写入示例项目。AI 生成密钥注入方式（任选其一，优先级：网页设置面板 > .env > opencode CLI 自动发现）：
+首次启动自动执行 Prisma migration 建表并写入示例项目。AI 生成密钥注入方式（任选其一，优先级：网页设置面板 > .env > opencode CLI 自动发现）：
 
 | 方式 | 操作 |
 | --- | --- |
@@ -33,7 +33,7 @@ make up                # = docker compose up -d --build
 | `.env` 环境变量 | `OPENCODE_GO_API_KEY=oc_sk-xxx`（Go 订阅）或 `OPENCODE_API_KEY` / `OPENAI_API_KEY` 等 |
 | opencode CLI 自动发现（零配置） | 本机装有 opencode CLI 时，`deploy.sh` 自动执行 `opencode auth export` 导出 Go 订阅/控制台凭据挂载进容器；CLI 重新登录后下次 `deploy.sh` 自动同步 |
 
-默认激活 `opencode-go` 网关 + `glm-5.3-flash`（Go 套餐最便宜日抛款，周/月额度充裕）；付费额度触顶时自动降级免费模型（`iceman-contributor-free` 不限地区时段），生成失败自动沿「付费 → 免费 → 下一 provider」链条重试。模型列表从 `/models` 动态拉取（5 分钟缓存），下拉即可切换，无需重启。
+默认激活 `opencode-go` 网关 + `iceman-contributor-free`（Go 套餐免费模型，不限地区时段）；额度触顶或生成失败时自动沿「当前模型 → 其它免费模型」阶梯重试，免费模型列表全部来自 `/models` 动态发现（5 分钟缓存），下拉即可切换，无需重启。
 
 ### 本地开发
 
@@ -45,6 +45,23 @@ pnpm dev                     # turbo 并行：api(3001, nest --watch) + web(5173
 ```
 
 本地无 Docker 时请把 `DATABASE_URL` 指向任一 Postgres。
+
+数据库结构（Prisma）常用命令：
+
+```bash
+# 首次/结构变更后：生成 client 并应用 migration（需本地库）
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/runui_ai pnpm --filter @runui-ai/api prisma:migrate:dev
+pnpm --filter @runui-ai/api prisma:generate   # 仅重新生成 @prisma/client
+pnpm --filter @runui-ai/api prisma:studio     # 可选：可视化查看数据
+```
+
+API 端到端冒烟测试（Node 内置 test runner，需要一个可丢弃的测试库，库名需含 `test`）：
+
+```bash
+TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/runui_ai_test \
+  pnpm --filter @runui-ai/api test
+```
+
 
 ## 能力速览
 
@@ -71,6 +88,6 @@ docker compose down -v   # 彻底清库
 
 ## 技术说明
 
-- 布局协议：所有节点 `x/y` 为相对父节点坐标，绝对定位渲染；frame 默认 `overflow:hidden`（同 Figma）。导出 HTML/React 与画布渲染逐像素同源。
+- 布局协议：所有节点 `x/y` 为相对父节点坐标，绝对定位渲染；frame 默认 `overflow:hidden`（同主流设计工具）。导出 HTML/React 与画布渲染逐像素同源。
 - AI 网关：opencode 为 OpenAI 兼容协议（`POST {base}/chat/completions`）；Anthropic 走 `v1/messages`；统一 170s 超时、结构化错误（400/502/422）。
-- 数据库：TypeORM `synchronize:true` 自动建表（脚手架默认；生产建议改迁移模式）。
+- 数据库：Prisma + PostgreSQL（`apps/api/prisma/schema.prisma` 为唯一 schema 真源）。容器启动时由 entrypoint 执行 `prisma migrate deploy` 再启动 API；本地开发用 `prisma migrate dev`。历史 TypeORM `synchronize:true` 已移除，`0_init` 为对现有库的 baseline migration。

@@ -1,13 +1,11 @@
 import { Module } from '@nestjs/common'
-import { TypeOrmModule } from '@nestjs/typeorm'
-import { AiSetting } from '../entities/ai-settings.entity'
 import { AiController } from './ai.controller'
 import { AiService } from './ai.service'
+import { ImageGenService } from './image-gen.service'
 
 @Module({
-  imports: [TypeOrmModule.forFeature([AiSetting])],
   controllers: [AiController],
-  providers: [AiService],
+  providers: [AiService, ImageGenService],
   exports: [AiService],
 })
 export class AiModule {}

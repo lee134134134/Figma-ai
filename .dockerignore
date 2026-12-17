@@ -8,5 +8,6 @@ dist
 postgres-data
 *.md
 .env
+.run
 docker-compose.yml
 Makefile

@@ -1,0 +1,14 @@
+# 方案 B：Sana 0.6B CPU 出图依赖（macOS x86_64 / Intel Mac，Python 3.11）
+# 关键约束：PyTorch 自 2.3 起不再发布 macOS x86_64 轮子，torch 最高只能 2.2.2；
+# 因此 diffusers / transformers 锁在兼容 torch 2.2 的版本，numpy 必须 <2。
+# sentencepiece 必须走二进制 wheel（本机无 cmake，源码编译会失败）。
+numpy==1.26.4
+torch==2.2.2
+diffusers==0.32.2
+transformers==4.49.0
+accelerate==1.15.0
+safetensors==0.8.0
+sentencepiece==0.2.2
+huggingface_hub==0.36.2
+Pillow==13.0.0
+beautifulsoup4==4.12.3

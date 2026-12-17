@@ -3,6 +3,9 @@ dist/
 .turbo/
 .env
 *.local
+.venv*/
+__pycache__/
+.pytest_cache/
 postgres-data/
 .DS_Store
 coverage/

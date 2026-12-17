@@ -33,7 +33,7 @@ export function HomeScreen({ onOpen }: { onOpen: (id: string) => void }) {
     <div className="home">
       <div className="home-wrap">
         <div className="home-brand">
-          <div className="home-logo">✦ Figma AI</div>
+          <div className="home-logo">✦ RunUI AI</div>
           <div className="home-sub">一句话生成设计稿 · 拖拽编辑 · 一键导出 HTML / React</div>
           <div className="home-actions"><button className="home-create" onClick={create}><Plus size={14} /> 新建项目</button></div>
         </div>

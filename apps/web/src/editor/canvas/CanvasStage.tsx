@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import type { DesignNode } from '@figma-ai/shared'
-import { computePosition, computeStyle, createNode, findNode } from '@figma-ai/shared'
+import type { DesignNode } from '@runui-ai/shared'
+import { computePosition, computeStyle, createNode, findNode } from '@runui-ai/shared'
 import { useEditor } from '../store'
 import { addNode, mutateLive, snapshot, updateNodeMeta } from '../commands'
 import { clamp, screenToWorld, worldBounds } from '../geom'

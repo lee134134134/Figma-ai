@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import type { AiOverrideConfig } from '../entities/ai-settings.entity'
+import type { AiOverrideConfig } from './settings.types'
 
 export type ProviderType = 'openai-compat' | 'anthropic'
 
@@ -50,14 +50,10 @@ export const DEFAULT_PROVIDERS: ProviderDef[] = [
     baseUrl: process.env.OPENCODE_GO_BASE_URL || 'https://opencode.ai/inference/go/openai/v1',
     modelsUrl: process.env.OPENCODE_GO_MODELS_URL || 'https://opencode.ai/inference/go/v1/models',
     envKey: 'OPENCODE_GO_API_KEY',
-    defaultModel: 'glm-5.3-flash',
+    defaultModel: 'iceman-contributor-free',
     fallbackModels: [
-      'glm-5.3-flash',
-      'deepseek-v4.1-flash',
-      'qwen3.8-flash',
-      'longcat-2.0',
-      'glm-5.3-flash-free',
       'iceman-contributor-free',
+      'subq-savant-1.4-free',
     ],
     sessionHeader: true,
     limitFallbackModel: 'iceman-contributor-free',
@@ -179,7 +175,7 @@ export function findOpencodeCliCredentials(): Map<string, string> {
   if (cliCredCache && Date.now() - cliCredCache.at < AUTH_CACHE_MS) return cliCredCache.value
   const map = new Map<string, string>()
   try {
-    const file = process.env.OPENCODE_CREDENTIALS_FILE || path.join(os.homedir(), '.local/share/opencode/figma-ai-credentials.json')
+    const file = process.env.OPENCODE_CREDENTIALS_FILE || path.join(os.homedir(), '.local/share/opencode/runui-ai-credentials.json')
     const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'))
     if (Array.isArray(parsed)) {
       for (const item of parsed) {

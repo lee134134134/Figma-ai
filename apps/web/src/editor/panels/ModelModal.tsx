@@ -48,6 +48,7 @@ export function ModelModal() {
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head"><span>模型设置</span><button className="icon-btn" onClick={close}><X size={16} /></button></div>
         <div className="modal-body">
+          <div className="muted" style={{ marginBottom: 4 }}>当前仅支持 OpenCode Go 账户的免费模型。</div>
           {!data ? <div className="muted">加载中…</div> : data.providers.map((p) => (
             <div key={p.id} className={`prov-card ${provider === p.id ? 'active' : ''}`}>
               <div className="prov-top" onClick={() => { setProvider(p.id); if (!p.models.includes(model)) setModel(p.models[0] || p.defaultModel || '') }}>

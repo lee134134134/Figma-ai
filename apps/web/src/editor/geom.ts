@@ -1,4 +1,4 @@
-import type { DesignNode } from '@figma-ai/shared'
+import type { DesignNode } from '@runui-ai/shared'
 
 export function worldBounds(nodes: DesignNode[], id: string, ox = 0, oy = 0): { x: number; y: number; w: number; h: number } | null {
   for (const n of nodes) {

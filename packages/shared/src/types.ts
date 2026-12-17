@@ -55,7 +55,7 @@ export interface DesignNode {
   // ==== frame ====
   /** 子节点；仅 frame 有 */
   children?: DesignNode[]
-  /** frame 是否裁剪溢出内容，默认 true（同 Figma） */
+  /** frame 是否裁剪溢出内容，默认 true（同主流设计工具） */
   frameClip?: boolean
 }
 

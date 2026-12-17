@@ -51,7 +51,7 @@ export const sampleDocument: DesignDoc = {
           id: 'hero-nav', name: '导航', type: 'frame',
           x: 0, y: 0, width: 1440, height: 72, fill: '#ffffff', frameClip: true,
           children: [
-            text('nav-logo', 'Logo', 40, 24, 160, 28, '✦ Figma AI', 20, 700, DARK),
+            text('nav-logo', 'Logo', 40, 24, 160, 28, '✦ RunUI AI', 20, 700, DARK),
             text('nav-l1', '产品', 560, 28, 48, 22, '产品', 14, 500, GREY),
             text('nav-l2', '定价', 640, 28, 48, 22, '定价', 14, 500, GREY),
             text('nav-l3', '文档', 720, 28, 48, 22, '文档', 14, 500, GREY),
@@ -59,7 +59,7 @@ export const sampleDocument: DesignDoc = {
           ],
         },
         text('hero-title', '主标题', 120, 200, 940, 140, '一句话，生成可编辑的设计稿', 62, 800, DARK, { lineHeight: 1.15 }),
-        text('hero-desc', '副标题', 120, 368, 780, 92, '基于大模型的 AI 设计助手：输入需求自动生成界面，像 Figma 一样直接拖拽调整，一键导出 HTML 与 React 代码。', 20, 400, GREY, { lineHeight: 1.7 }),
+        text('hero-desc', '副标题', 120, 368, 780, 92, '基于大模型的 AI 设计助手：输入需求自动生成界面，直接自由拖拽调整，一键导出 HTML 与 React 代码。', 20, 400, GREY, { lineHeight: 1.7 }),
         btn('hero-b1', '立即体验', 120, 480, 176, 56, PRIMARY, '立即体验', '#ffffff', 16),
         btn('hero-b2', '查看示例文档', 316, 480, 184, 56, SOFT, '查看示例文档', DARK, 16, 500),
         { id: 'hero-line', name: '分隔线', type: 'rect', x: 120, y: 592, width: 1200, height: 1, fill: '#e8eaf1' },
@@ -70,7 +70,7 @@ export const sampleDocument: DesignDoc = {
           id: 'hero-foot', name: '页脚条', type: 'frame',
           x: 0, y: 848, width: 1440, height: 52, fill: '#101223', frameClip: true,
           children: [
-            text('foot-t', '版权', 40, 15, 1360, 24, '© 2026 Figma AI · 示例项目（使用 AI 面板输入需求即可生成新页面）', 13, 400, 'rgba(255,255,255,0.72)', { align: 'center' }),
+            text('foot-t', '版权', 40, 15, 1360, 24, '© 2026 RunUI AI · 示例项目（使用 AI 面板输入需求即可生成新页面）', 13, 400, 'rgba(255,255,255,0.72)', { align: 'center' }),
           ],
         },
       ],

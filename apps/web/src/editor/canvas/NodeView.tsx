@@ -1,6 +1,6 @@
 import React, { memo } from 'react'
-import type { DesignNode } from '@figma-ai/shared'
-import { computePosition, computeStyle, imageBackground } from '@figma-ai/shared'
+import type { DesignNode } from '@runui-ai/shared'
+import { computePosition, computeStyle, imageBackground } from '@runui-ai/shared'
 import { useEditor } from '../store'
 
 interface Props {

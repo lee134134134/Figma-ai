@@ -6,3 +6,7 @@ allowBuilds:
   esbuild: true
   "@nestjs/core": true
   "@swc/core": true
+  electron: false
+  '@prisma/client': true
+  '@prisma/engines': true
+  prisma: true

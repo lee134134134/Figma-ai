@@ -1,0 +1,45 @@
+// Prisma schema 真源：数据模型与 PostgreSQL 表结构一一对应。
+// DATABASE_URL 由环境注入（本地 dev / Docker compose 均复用同一变量）。
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// 项目：1-N 页面
+model Project {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  pages     Page[]
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamp(6)
+
+  @@map("projects")
+}
+
+// 页面：doc 为 DesignDoc 的 JSONB 存储（运行时由 shared 层归一化校验）
+model Page {
+  id        String   @id @default(uuid()) @db.Uuid
+  projectId String   @map("project_id") @db.Uuid
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  name      String
+  doc       Json     @db.JsonB
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamp(6)
+
+  @@index([projectId], map: "pages_project_id_idx")
+  @@map("pages")
+}
+
+// 全局 AI 设置：单行（id = 'global'），data 为 AiSettingsData JSONB
+model AiSetting {
+  id        String   @id @default("global")
+  data      Json     @db.JsonB
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamp(6)
+
+  @@map("ai_settings")
+}

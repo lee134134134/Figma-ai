@@ -1,0 +1,29 @@
+{
+  "name": "@runui-ai/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "dev": "electron .",
+    "start": "electron .",
+    "build:web": "pnpm --filter @runui-ai/web build",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^31.7.7",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "ai.runui.desktop",
+    "productName": "RunUI",
+    "files": [
+      "src/**/*",
+      "../web/dist/**/*",
+      "package.json"
+    ],
+    "mac": { "target": ["dir"] },
+    "win": { "target": ["dir"] },
+    "linux": { "target": ["dir"] }
+  }
+}

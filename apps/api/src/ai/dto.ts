@@ -23,6 +23,51 @@ export class AiGenerateDto {
   @IsOptional()
   @IsNumber()
   width?: number
+
+  @IsOptional()
+  generateImages?: boolean
+}
+
+export class ImagePlanDto {
+  @IsNotEmpty()
+  doc: any
+
+  @IsString()
+  @IsNotEmpty()
+  prompt: string
+
+  @IsOptional()
+  @IsString()
+  provider?: string
+
+  @IsOptional()
+  @IsString()
+  model?: string
+}
+
+export class ImageGenerateDto {
+  @IsNotEmpty()
+  doc: any
+
+  @IsString()
+  @IsNotEmpty()
+  nodeId: string
+
+  @IsOptional()
+  @IsString()
+  prompt?: string
+
+  @IsOptional()
+  @IsString()
+  engine?: 'svg' | 'sana' | 'auto'
+
+  @IsOptional()
+  @IsString()
+  provider?: string
+
+  @IsOptional()
+  @IsString()
+  model?: string
 }
 
 export interface AiProviderConfigDto {

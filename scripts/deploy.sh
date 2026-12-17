@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Figma AI 在线设计 · 一键部署
+# RunUI AI 在线设计 · 一键部署
 # 用法: bash scripts/deploy.sh [--rebuild] [--clean-db]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -28,7 +28,7 @@ fi
 
 # opencode v2 CLI 的活凭据（OpenCode Go 订阅 oc_sk_… / 控制台 OAuth access）存于 opencode.db，
 # 通过官方 `opencode auth export` 导出为 JSON 给容器零配置自动接入：
-CRED_FILE=".run/figma-ai-credentials.json"
+CRED_FILE=".run/runui-ai-credentials.json"
 mkdir -p .run
 umask 077
 for CLI in opencode opencode2; do
@@ -57,7 +57,7 @@ for i in $(seq 1 60); do
   if curl -fsS http://localhost:3000/api/health >/dev/null 2>&1; then
     echo ""
     echo "----------------------------------------"
-    echo "  ✓ Figma AI 已启动:  http://localhost:3000"
+    echo "  ✓ RunUI AI 已启动:  http://localhost:3000"
     echo "  ▸ 首次进入即有示例项目，试试右下角 AI 面板"
     echo "----------------------------------------"
     exit 0

@@ -1,5 +1,5 @@
 import React from 'react'
-import type { DesignNode } from '@figma-ai/shared'
+import type { DesignNode } from '@runui-ai/shared'
 import { worldBounds } from '../geom'
 
 const HANDLES = ['nw','n','ne','e','se','s','sw','w'] as const

@@ -1,5 +1,5 @@
-import type { DesignDoc, DesignNode } from '@figma-ai/shared'
-import { cloneNode, findNode, findParentOf } from '@figma-ai/shared'
+import type { DesignDoc, DesignNode } from '@runui-ai/shared'
+import { cloneNode, findNode, findParentOf } from '@runui-ai/shared'
 import { useEditor } from './store'
 
 const MAX = 60

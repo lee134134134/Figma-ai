@@ -7,7 +7,7 @@ COPY packages/shared/src ./packages/shared/src
 COPY apps/web/package.json apps/web/tsconfig.json apps/web/vite.config.ts apps/web/index.html ./apps/web/
 COPY apps/web/src ./apps/web/src
 RUN pnpm install --frozen-lockfile
-RUN pnpm --filter @figma-ai/web... build
+RUN pnpm --filter @runui-ai/web... build
 
 FROM nginx:1.27-alpine
 COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf

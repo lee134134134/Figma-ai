@@ -1,5 +1,5 @@
 {
-  "name": "@figma-ai/shared",
+  "name": "@runui-ai/shared",
   "version": "0.1.0",
   "private": true,
   "description": "设计文档类型、树操作、样式计算与 HTML/React 导出器（前后端共用契约）",

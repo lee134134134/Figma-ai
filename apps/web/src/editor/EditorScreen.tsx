@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Undo2, Redo2, Plus, Download, Settings, Sparkles } from 'lucide-react'
-import type { DesignDoc } from '@figma-ai/shared'
-import { boundsOfDoc, exportHtml, exportReact } from '@figma-ai/shared'
+import { ArrowLeft, Undo2, Redo2, Plus, Download, Settings } from 'lucide-react'
+import type { DesignDoc } from '@runui-ai/shared'
+import { boundsOfDoc, exportHtml, exportReact } from '@runui-ai/shared'
 import { get, patch, post, del } from '../api/client'
 import { toast } from './components/Toast'
 import { useEditor } from './store'
@@ -11,7 +11,6 @@ import { CanvasStage } from './canvas/CanvasStage'
 import { LeftPanel } from './panels/LeftPanel'
 import { RightPanel } from './panels/RightPanel'
 import { Toolbar } from './panels/Toolbar'
-import { AIPanel } from './panels/AIPanel'
 import { ModelModal } from './panels/ModelModal'
 
 function download(name: string, content: string, type: string) {
@@ -139,16 +138,17 @@ export function EditorScreen({ projectId, onBack }: { projectId: string; onBack:
               <button onClick={() => { download(`${doc.name}.tsx`, exportReact(doc), 'text/plain'); setExportOpen(false) }}>下载 React TSX</button>
             </div>}
           </div>
-          <button className="icon-btn" onClick={() => set({ modelModalOpen: true })} title="AI 模型"><Sparkles size={16} /></button>
-          <button className="icon-btn" onClick={() => set({ modelModalOpen: true })} title="设置"><Settings size={16} /></button>
+          <button className="icon-btn" onClick={() => set({ modelModalOpen: true })} title="模型设置"><Settings size={16} /></button>
         </div>
       </div>
       {aiLoading && <div className="ai-progress"><div /></div>}
       <div className="editor-body">
-        <Toolbar /><LeftPanel /><div className="canvas-wrap"><CanvasStage /></div><RightPanel />
+        <Toolbar />
+        <LeftPanel onPageCreated={onPageCreated} />
+        <div className="canvas-wrap"><CanvasStage /></div>
+        <RightPanel />
       </div>
-      <div className="statusbar">画布 {doc?.width}×{doc?.height} · 节点 {doc?.nodes.length ?? 0} · 空格拖拽 · Ctrl+滚轮缩放 · Ctrl+S 保存</div>
-      <AIPanel onPageCreated={onPageCreated} />
+      <div className="statusbar">画布 {doc?.width}×{doc?.height} · 节点 {doc?.nodes.length ?? 0} · 空格拖拽 · Ctrl+滚轮缩放 · Ctrl+S 保存 · UI2C: 理解→规划→DSL→生成→验证→修复→Docker</div>
       <ModelModal />
     </div>
   )

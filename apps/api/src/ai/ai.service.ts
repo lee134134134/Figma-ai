@@ -1,11 +1,13 @@
 import { HttpException, Injectable } from '@nestjs/common'
-import { InjectRepository } from '@nestjs/typeorm'
-import { extractJsonLoose, normalizeDesignDoc } from '@figma-ai/shared'
-import type { DesignDoc } from '@figma-ai/shared'
+import { extractJsonLoose, normalizeDesignDoc, exportHtml, createNode, flattenNodes, generateCodeBundle } from '@runui-ai/shared'
+import type { DesignDoc, DesignNode } from '@runui-ai/shared'
 import { randomUUID } from 'node:crypto'
-import { Repository } from 'typeorm'
-import { AiSetting, AiSettingsData, AiOverrideConfig } from '../entities/ai-settings.entity'
+import { Prisma } from '@prisma/client'
+import { PrismaService } from '../prisma/prisma.service'
 import { AiGenerateDto, AiSettingsDto } from './dto'
+import type { AiSettingsData, AiOverrideConfig } from './settings.types'
+import { ImageGenService } from './image-gen.service'
+import type { ImageAssetResult } from './image-gen.service'
 import {
   DEFAULT_PROVIDERS,
   ProviderDef,
@@ -19,13 +21,25 @@ import {
   buildCreateUserMessage,
   buildEditUserMessage,
 } from './prompt'
+import {
+  buildImagePlanPrompt,
+  parseImagePlan,
+  buildSvgPrompt,
+  parseSvgAsset,
+  sanitizeSvg,
+  svgToDataUrl,
+  buildDefaultImagePrompt,
+  pickImageNodes,
+} from './image-plan'
+import type { ImagePlan } from './image-plan'
 
-const COMPLETION_TIMEOUT_MS = 170_000
+const COMPLETION_TIMEOUT_MS = 90_000
+const GENERATE_DEADLINE_MS = 240_000
 const MODELS_DISCOVERY_TIMEOUT_MS = 4_000
 const MODELS_CACHE_MS = 5 * 60 * 1000
 
 /** OpenCode Go 会按 UA 判别客户端；用我们自己的身份而非通用 SDK 名（HTTP 头仅限 ASCII） */
-const CLIENT_UA = 'figma-ai-web/2.0 (+https://github.com/figma-ai/monorepo; local)'
+const CLIENT_UA = 'runui-ai-web/2.0 (+https://github.com/runui-ai/monorepo; local)'
 
 export interface ProviderSnapshot {
   id: string
@@ -43,35 +57,54 @@ export interface ProvidersSnapshot {
   active: { provider: string; model: string }
 }
 
+type DesignFixTask = { id: string; status: string; iteration: number; maxIterations: number; passed: boolean; failures: any[]; history: any[]; doc?: DesignDoc; stopRequested?: boolean; pauseRequested?: boolean; updatedAt: string; message?: string }
+
+type ImageTask = {
+  id: string
+  status: 'queued' | 'running' | 'done' | 'failed'
+  nodeId: string
+  engine: string
+  createdAt: string
+  updatedAt: string
+  elapsedMs?: number
+  src?: string
+  warning?: string
+  error?: string
+}
+
 @Injectable()
 export class AiService {
   private modelsCache = new Map<string, { models: string[]; at: number }>()
+  private designTasks = new Map<string, DesignFixTask>()
+  private imageTasks = new Map<string, ImageTask>()
 
-  constructor(
-    @InjectRepository(AiSetting)
-    private readonly settingsRepo: Repository<AiSetting>,
-  ) {}
+  constructor(private readonly prisma: PrismaService, private readonly imageGen: ImageGenService) {}
 
   // ---------------- settings ----------------
 
   /** 读取全局设置行；不存在时用 env 启发式初始化并落库 */
   async loadSettings(): Promise<AiSettingsData> {
-    let row = await this.settingsRepo.findOne({ where: { id: 'global' } })
+    let row = await this.prisma.aiSetting.findUnique({ where: { id: 'global' } })
     if (!row) {
       const defaults: AiSettingsData = {
-        activeProvider: this.normalizeProviderId(process.env.AI_PROVIDER) || 'opencode',
+        activeProvider: 'opencode-go',
       }
-      defaults.activeModel =
-        process.env.AI_MODEL || this.providerDef(defaults.activeProvider).defaultModel
-      // 并发/重复启动时的兜底：失败则再读一次
-      try {
-        row = this.settingsRepo.create({ id: 'global', data: defaults })
-        await this.settingsRepo.insert(row)
-      } catch {
-        row = await this.settingsRepo.findOne({ where: { id: 'global' } })
-      }
+      defaults.activeModel = this.providerDef('opencode-go').defaultModel
+      // 并发/重复启动时的兜底：upsert(update 为空) 不会覆盖已写入的行
+      row = await this.prisma.aiSetting.upsert({
+        where: { id: 'global' },
+        create: { id: 'global', data: defaults as Prisma.InputJsonValue },
+        update: {},
+      })
     }
-    return row ? normalizeSettings(row.data) : defaultsSettings()
+    const settings = row ? normalizeSettings(row.data) : defaultsSettings()
+    // 强制限制：仅允许 opencode-go 的免费模型
+    settings.activeProvider = 'opencode-go'
+    const def = this.providerDef('opencode-go')
+    const deprecated = new Set(['muse-ember-1.1-free'])
+    const candidate = settings.activeModel && /free/i.test(settings.activeModel) ? settings.activeModel : def.defaultModel
+    settings.activeModel = deprecated.has(candidate) ? def.defaultModel : candidate
+    return settings
   }
 
   async saveSettings(dto: AiSettingsDto): Promise<AiSettingsData> {
@@ -104,7 +137,11 @@ export class AiService {
       }
       next.overrides = overrides
     }
-    await this.settingsRepo.save({ id: 'global', data: next })
+    await this.prisma.aiSetting.upsert({
+      where: { id: 'global' },
+      create: { id: 'global', data: next as Prisma.InputJsonValue },
+      update: { data: next as Prisma.InputJsonValue },
+    })
     return next
   }
 
@@ -158,16 +195,19 @@ export class AiService {
 
   async getProviders(): Promise<ProvidersSnapshot> {
     const settings = await this.loadSettings()
-    const defs = this.effectiveDefs(settings)
+    const defs = this.effectiveDefs(settings).filter((d) => d.id === 'opencode-go')
     const snapshots = await Promise.all(
       defs.map(async (def) => {
         const { key, source } = resolveProviderKey(def, settings.overrides?.[def.id])
-        const models = await this.discoverModels(def, key)
+        const discovered = await this.discoverModels(def, key)
+        const freeModels = discovered.filter((m) => /free/i.test(m))
+        const models = freeModels.length ? freeModels : def.fallbackModels.filter((m) => /free/i.test(m))
+        const defaultModel = models.includes(def.defaultModel) ? def.defaultModel : (models[0] || def.defaultModel)
         return <ProviderSnapshot>{
           id: def.id,
           label: def.label,
           type: def.type,
-          defaultModel: def.defaultModel,
+          defaultModel,
           models,
           hasKey: key !== null,
           keySource: source,
@@ -175,10 +215,13 @@ export class AiService {
         }
       }),
     )
-    return {
-      providers: snapshots,
-      active: this.describeActive(settings, defs, snapshots),
+    const active = this.describeActive(settings, defs, snapshots)
+    // 确保 active.model 属于可选的免费模型列表
+    const activeSnap = snapshots.find((s) => s.id === active.provider)
+    if (activeSnap && activeSnap.models.length > 0 && !activeSnap.models.includes(active.model)) {
+      active.model = activeSnap.defaultModel || activeSnap.models[0]
     }
+    return { providers: snapshots, active }
   }
 
   /** active 展示：存储值可用则尊重之；否则取第一个已配置的非本地 provider（Go 订阅优先） */
@@ -250,6 +293,34 @@ export class AiService {
     return models
   }
 
+  private evaluateDesignDoc(doc: DesignDoc, dto: AiGenerateDto): string[] {
+    const issues: string[] = []
+    if (!doc || typeof doc !== 'object') return ['doc 不是对象']
+    if (!doc.name || !String(doc.name).trim()) issues.push('缺少页面名称 name')
+    if (!Number.isFinite(doc.width) || doc.width < 320) issues.push('width 不合法（应 >= 320）')
+    if (!Number.isFinite(doc.height) || doc.height < 320) issues.push('height 不合法（应 >= 320）')
+    if (!Array.isArray(doc.nodes)) issues.push('nodes 必须是数组')
+    const nodes = Array.isArray(doc.nodes) ? flattenNodes(doc.nodes as any) : []
+    if (nodes.length === 0) issues.push('nodes 为空，至少应包含页面主体结构')
+    if (nodes.length > 0 && nodes.length < 3) issues.push('节点过少，页面结构不完整（建议包含标题/主体/操作区）')
+    const hasText = nodes.some((n: any) => n.type === 'text' && String(n.text || '').trim())
+    if (!hasText) issues.push('缺少文本内容节点（text）')
+    const hasContainer = nodes.some((n: any) => n.type === 'frame')
+    if (!hasContainer && nodes.length > 1) issues.push('建议使用 frame 组织布局层级')
+    const overflow = nodes.filter((n: any) => n.x < -200 || n.y < -200 || n.width <= 0 || n.height <= 0)
+    if (overflow.length > 0) issues.push(`存在非法尺寸/位置节点 ${overflow.length} 个`)
+    // simple prompt keyword coverage check
+    const prompt = String(dto.prompt || '').toLowerCase()
+    const keywords = ['登录', 'login', '表单', '按钮', '首页', 'dashboard', '列表', '设置']
+    const hit = keywords.find((k) => prompt.includes(k.toLowerCase()))
+    if (hit && hit.includes('登录') || prompt.includes('login')) {
+      const texts = nodes.map((n: any) => String(n.text || '').toLowerCase()).join(' ')
+      if (!/登|login|sign/.test(texts)) issues.push('登录场景缺少明确的登录/Sign in 文案')
+      if (!nodes.some((n: any) => n.type === 'frame' || n.type === 'rect')) issues.push('登录场景缺少表单容器/输入区域')
+    }
+    return issues.slice(0, 8)
+  }
+
   // ---------------- generate ----------------
 
   async generate(dto: AiGenerateDto): Promise<{
@@ -263,12 +334,8 @@ export class AiService {
     const requested = this.normalizeProviderId(dto.provider)
     const defs = this.effectiveDefs(settings)
 
-    // 候选 provider 链：显式指定 > 存储的 active > 内置顺序（Go 订阅 → 控制台 → NVIDIA 兜底）
-    const chainIds = requested
-      ? [requested]
-      : [settings.activeProvider, 'opencode-go', 'opencode', 'nvidia', 'openai', 'deepseek'].filter(
-          (v, i, arr) => Boolean(v) && arr.indexOf(v) === i,
-        )
+    // 仅允许 opencode-go 免费模型
+    const chainIds = ['opencode-go']
     const usable = chainIds
       .map((id) => defs.find((d) => d.id === id))
       .filter((d): d is ProviderDef => Boolean(d))
@@ -303,16 +370,15 @@ export class AiService {
 
     // 自动降级：同一 provider 内先按模型梯子尝试（限额时切免费），再换下一个 provider；
     // 模型输出无法解析为设计稿也视为该次失败（免费推理模型输出不稳定）
+    const deprecatedModels = new Set(['muse-ember-1.1-free'])
     outer: for (const def of usable) {
-      const firstModel =
-        dto.model ||
-        (def.id === settings.activeProvider && settings.activeModel
-          ? settings.activeModel
-          : def.defaultModel)
+      const requestedModelRaw = dto.model || (def.id === settings.activeProvider && settings.activeModel ? settings.activeModel : def.defaultModel)
+      const requestedModel = deprecatedModels.has(requestedModelRaw) ? def.defaultModel : requestedModelRaw
+      const firstModel = /free/i.test(requestedModel) ? requestedModel : def.defaultModel
       const ladder: string[] = [firstModel]
       if (def.limitFallbackModel && def.limitFallbackModel !== firstModel) ladder.push(def.limitFallbackModel)
       for (const m of def.fallbackModels) {
-        if (!ladder.includes(m) && ladder.length < 4) ladder.push(m)
+        if (/free/i.test(m) && !ladder.includes(m) && ladder.length < 4) ladder.push(m)
       }
       for (let mi = 0; mi < ladder.length; mi++) {
         if (tried.size >= 8) break outer
@@ -322,14 +388,28 @@ export class AiService {
         tried.add(sig)
         const { key } = resolveProviderKey(def, settings.overrides?.[def.id])
         if (!key && !def.local) continue outer
-        // 解析失败时对同一模型重试一次（免费推理模型输出不稳定），仍不行才降级
+        // opencode-go/free 模型：loop 生成->校验->反馈修复，收敛后退出
         let parseRetries = 0
+        let qualityRetries = 0
+        let feedback = ''
         let advance = false
+        const maxQualityLoops = (def.id === 'opencode-go' || /free/i.test(model)) ? 3 : 1
         while (!advance) {
           try {
-            const { text, rawUsage } = await this.callUpstream(def, key, model, system, userMessage)
+            const remaining = GENERATE_DEADLINE_MS - (Date.now() - startedAt)
+            if (remaining < 15_000) {
+              throw new HttpException(
+                { statusCode: 504, message: `模型生成超时(${Math.round((Date.now() - startedAt) / 1000)}s)：请缩短描述后重试，或稍后再试`, provider: def.id, model },
+                504,
+              )
+            }
+            const msg = feedback
+              ? `${userMessage}\n\n[上一轮问题反馈，请修复并仅输出完整JSON]\n${feedback}`
+              : userMessage
+            const { text, rawUsage } = await this.callUpstream(def, key, model, system, msg, Math.min(COMPLETION_TIMEOUT_MS, remaining))
+            let candidate: DesignDoc
             try {
-              doc = normalizeDesignDoc(parseModelJson(text))
+              candidate = normalizeDesignDoc(parseModelJson(text))
             } catch {
               lastRaw = text
               lastErr = new HttpException(
@@ -343,14 +423,24 @@ export class AiService {
               )
               if (parseRetries < 1) {
                 parseRetries++
+                feedback = '上一次输出不是合法 DesignDoc JSON。请只输出一个完整 JSON 对象，包含 name/width/height/background/nodes。'
                 continue
               }
               advance = true
               continue
             }
+            const issues = this.evaluateDesignDoc(candidate, dto)
+            if (issues.length > 0 && qualityRetries < maxQualityLoops - 1) {
+              qualityRetries++
+              feedback = issues.map((x, i) => `${i + 1}. ${x}`).join('\n')
+              lastRaw = text
+              continue
+            }
+            doc = candidate
             usage = rawUsage
             usedProvider = def
             usedModel = model
+            ;(doc as any).__loop = { iterations: qualityRetries + 1, converged: issues.length === 0, issues }
             break outer
           } catch (err) {
             if (err instanceof HttpException && err.getStatus() === 502) {
@@ -381,13 +471,276 @@ export class AiService {
       )
     }
 
+    // 图片生成（P0/P1）：plan + svg/sana；失败仅记 warning，不阻塞返回
+    const shouldGenerateImages = dto.generateImages === true || this.imageGen.enabled()
+    let imagePlan: ImagePlan | undefined
+    let imageAssets: ImageAssetResult[] = []
+    let imageWarnings: string[] = []
+    if (shouldGenerateImages) {
+      const planEnabled = process.env.IMAGE_PLAN_ENABLED !== '0'
+      if (planEnabled) {
+        try {
+          imagePlan = await this.planImagesForDoc(doc, dto.prompt || '', dto.provider, dto.model)
+        } catch (e: any) {
+          imageWarnings.push(`image plan 失败，回退默认策略：${e?.message || 'unknown error'}`)
+        }
+      }
+      try {
+        const image = await this.generateImagesForDoc(doc, dto.prompt || '', imagePlan, dto.provider, dto.model)
+        imageWarnings = imageWarnings.concat(image.warnings)
+        imageAssets = image.assets
+      } catch (e: any) {
+        imageWarnings.push(`image generation 失败：${e?.message || 'unknown error'}`)
+      }
+    }
+
+    const loopMeta = (doc as any).__loop
+    if (loopMeta) delete (doc as any).__loop
     return {
       doc,
       provider: usedProvider.id,
       model: usedModel,
       elapsedMs: Date.now() - startedAt,
       usage,
+      loop: loopMeta || { iterations: 1, converged: true, issues: [] },
+      ...(imagePlan ? { imagePlan } : {}),
+      ...(imageAssets.length ? { imageAssets } : {}),
+      ...(imageWarnings.length ? { imageWarnings } : {}),
+    } as any
+  }
+
+  async planImages(dto: { doc: DesignDoc; prompt: string; provider?: string; model?: string }): Promise<{ plan: ImagePlan; provider: string; model: string }> {
+    const doc = normalizeDesignDoc(dto.doc)
+    const plan = await this.planImagesForDoc(doc, dto.prompt || '', dto.provider, dto.model)
+    // planImagesForDoc returns plan with no provider metadata; we resolve again for response
+    const meta = await this.resolveActiveProvider(dto.provider, dto.model)
+    return { plan, provider: meta.def.id, model: meta.model }
+  }
+
+  private async planImagesForDoc(doc: DesignDoc, userPrompt: string, providerId?: string, modelId?: string): Promise<ImagePlan> {
+    const { def, key, model } = await this.resolveActiveProvider(providerId, modelId)
+    const { system, user } = buildImagePlanPrompt(doc, userPrompt)
+    let feedback = ''
+    let lastErr: unknown = null
+    for (let i = 0; i < 2; i++) {
+      const msg = feedback ? `${user}\n\n[上一轮问题]\n${feedback}\n请只输出修正后的JSON。` : user
+      const { text } = await this.callUpstream(def, key, model, system, msg, Math.min(60_000, COMPLETION_TIMEOUT_MS))
+      try {
+        return parseImagePlan(text, doc)
+      } catch (e) {
+        lastErr = e
+        feedback = (e as Error)?.message || 'JSON 不合法'
+      }
     }
+    throw lastErr instanceof Error ? lastErr : new Error('ImagePlan 生成失败')
+  }
+
+  startImageTask(dto: { doc: DesignDoc; nodeId: string; prompt?: string; engine?: 'svg' | 'sana' | 'auto'; provider?: string; model?: string }) {
+    this.cleanupImageTasks()
+    const id = `img_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+    const now = new Date().toISOString()
+    const task: ImageTask = {
+      id,
+      status: 'queued',
+      nodeId: dto.nodeId,
+      engine: dto.engine || 'auto',
+      createdAt: now,
+      updatedAt: now,
+    }
+    this.imageTasks.set(id, task)
+    void this.runImageTask(id, dto)
+    return { task_id: id, status: task.status, nodeId: dto.nodeId }
+  }
+
+  private cleanupImageTasks(maxAgeMs = 30 * 60 * 1000) {
+    const now = Date.now()
+    for (const [id, t] of this.imageTasks.entries()) {
+      const ts = Date.parse(t.updatedAt || t.createdAt || '') || 0
+      if (now - ts > maxAgeMs && (t.status === 'done' || t.status === 'failed')) {
+        this.imageTasks.delete(id)
+      }
+    }
+  }
+
+  getImageTask(id: string) {
+    const t = this.imageTasks.get(id)
+    if (!t) throw new HttpException({ statusCode: 404, message: 'image task not found' }, 404)
+    return t
+  }
+
+  private async runImageTask(id: string, dto: { doc: DesignDoc; nodeId: string; prompt?: string; engine?: 'svg' | 'sana' | 'auto'; provider?: string; model?: string }) {
+    const task = this.imageTasks.get(id)
+    if (!task) return
+    task.status = 'running'
+    task.updatedAt = new Date().toISOString()
+    try {
+      const r = await this.generateImageForNode(dto)
+      const t = this.imageTasks.get(id)
+      if (!t) return
+      t.status = r.src ? 'done' : 'failed'
+      t.src = r.src
+      t.warning = r.warning
+      t.engine = r.engine
+      t.elapsedMs = r.elapsedMs
+      t.error = r.src ? undefined : (r.warning || 'no image generated')
+      t.updatedAt = new Date().toISOString()
+    } catch (e: any) {
+      const t = this.imageTasks.get(id)
+      if (!t) return
+      t.status = 'failed'
+      t.error = e?.message || 'image generation failed'
+      t.updatedAt = new Date().toISOString()
+    }
+  }
+
+  async generateImageForNode(dto: { doc: DesignDoc; nodeId: string; prompt?: string; engine?: 'svg' | 'sana' | 'auto'; provider?: string; model?: string }): Promise<{ nodeId: string; src?: string; engine: string; elapsedMs: number; warning?: string; planItem?: any }> {
+    const doc = normalizeDesignDoc(dto.doc)
+    const node = flattenNodes(doc.nodes).find((n) => n.id === dto.nodeId && n.type === 'image') as DesignNode | undefined
+    if (!node) throw new HttpException({ statusCode: 400, message: `image node not found: ${dto.nodeId}` }, 400)
+
+    const engineReq = dto.engine || (this.imageGen.providerMode() === 'sana' ? 'sana' : 'auto')
+    const userPrompt = dto.prompt || doc.name || ''
+
+    // Build a single-item plan via LLM when possible (for prompt quality), fallback to default prompt.
+    let planItem: any = undefined
+    const planEnabled = process.env.IMAGE_PLAN_ENABLED !== '0'
+    if (planEnabled) {
+      try {
+        const plan = await this.planImagesForDoc(doc, userPrompt, dto.provider, dto.model)
+        planItem = plan.items.find((it) => it.nodeId === dto.nodeId)
+      } catch {
+        /* fallback below */
+      }
+    }
+
+    const chosenEngine = this.pickEngineForNode(engineReq, planItem?.engine)
+    const started = Date.now()
+
+    if (chosenEngine === 'svg') {
+      const { def, key, model } = await this.resolveActiveProvider(dto.provider, dto.model)
+      const item = planItem || { nodeId: node.id, engine: 'svg', prompt: buildDefaultImagePrompt(doc, node, userPrompt) }
+      const { system, user } = buildSvgPrompt(doc, node, userPrompt, item)
+      let lastErr: unknown = null
+      for (let i = 0; i < 2; i++) {
+        const msg = i === 0 ? user : `${user}\n\n[上一轮问题] ${((lastErr as Error)?.message || 'SVG 不合法')}。请只输出修正后的JSON。`
+        try {
+          const { text } = await this.callUpstream(def, key, model, system, msg, Math.min(90_000, COMPLETION_TIMEOUT_MS))
+          const asset = parseSvgAsset(text, node.id)
+          const cleaned = sanitizeSvg(asset.svg)
+          const dataUrl = svgToDataUrl(cleaned)
+          if (dataUrl.length >= 500000) throw new Error('SVG 超过 src 长度上限')
+          node.src = dataUrl
+          return { nodeId: node.id, src: dataUrl, engine: 'svg', elapsedMs: Date.now() - started, planItem: item }
+        } catch (e) {
+          lastErr = e
+        }
+      }
+      // fallback to sana if allowed
+      if (engineReq === 'auto' && this.imageGen.enabled()) {
+        const r = await this.imageGen.generateSanaForNode(doc, node, userPrompt, { ...(planItem || {}), nodeId: node.id, engine: 'sana', prompt: planItem?.prompt || buildDefaultImagePrompt(doc, node, userPrompt) })
+        return { nodeId: node.id, src: r.src, engine: 'sana', elapsedMs: Date.now() - started, warning: r.message, planItem }
+      }
+      return { nodeId: node.id, engine: 'svg', elapsedMs: Date.now() - started, warning: (lastErr as Error)?.message || 'SVG 生成失败' }
+    }
+
+    // sana
+    if (!this.imageGen.enabled()) {
+      // if sana not enabled but svg is possible, try svg as fallback
+      if (this.imageGen.svgEnabled()) {
+        return this.generateImageForNode({ ...dto, doc, engine: 'svg' })
+      }
+      return { nodeId: node.id, engine: 'sana', elapsedMs: Date.now() - started, warning: 'IMAGE_GEN_ENABLED=0，Sana 未启用' }
+    }
+    const r = await this.imageGen.generateSanaForNode(doc, node, userPrompt, { ...(planItem || {}), nodeId: node.id, engine: 'sana', prompt: planItem?.prompt || buildDefaultImagePrompt(doc, node, userPrompt) })
+    return { nodeId: node.id, src: r.src, engine: 'sana', elapsedMs: Date.now() - started, warning: r.status !== 'ok' ? r.message : undefined, planItem }
+  }
+
+  private pickEngineForNode(requested: 'svg' | 'sana' | 'auto', planEngine?: string): 'svg' | 'sana' {
+    if (requested === 'svg') return 'svg'
+    if (requested === 'sana') return 'sana'
+    // auto: prefer plan suggestion, else prefer svg when sana disabled
+    if (planEngine === 'sana' && this.imageGen.enabled()) return 'sana'
+    if (planEngine === 'svg') return 'svg'
+    if (!this.imageGen.enabled()) return 'svg'
+    // when both possible, prefer svg for speed unless plan said sana
+    const mode = this.imageGen.providerMode()
+    if (mode === 'sana') return 'sana'
+    return 'svg'
+  }
+
+  private async generateImagesForDoc(doc: DesignDoc, userPrompt: string, plan: ImagePlan | undefined, providerId?: string, modelId?: string): Promise<{ warnings: string[]; assets: ImageAssetResult[] }> {
+    const warnings: string[] = []
+    const assets: ImageAssetResult[] = []
+    const mode = this.imageGen.providerMode()
+    const maxImages = Math.max(1, Number(process.env.IMAGE_GEN_MAX_IMAGES) || 1)
+
+    // Build items to process
+    const items = plan?.items?.length ? plan.items : pickImageNodes(doc, maxImages).map((n) => ({
+      nodeId: n.id,
+      engine: (mode === 'svg' ? 'svg' : mode === 'sana' ? 'sana' : (this.imageGen.enabled() ? 'sana' : 'svg')) as 'svg' | 'sana' | 'skip',
+      prompt: buildDefaultImagePrompt(doc, n, userPrompt),
+      negativePrompt: 'text, letters, watermark, logo, UI screenshot, blurry, low quality, deformed',
+    }))
+
+    let filled = 0
+    for (const item of items) {
+      if (filled >= maxImages) break
+      if (item.engine === 'skip') { assets.push({ nodeId: item.nodeId, engine: 'skip', status: 'skipped', elapsedMs: 0 }); continue }
+      const node = flattenNodes(doc.nodes).find((n) => n.id === item.nodeId && n.type === 'image') as DesignNode | undefined
+      if (!node || node.src) { assets.push({ nodeId: item.nodeId, engine: item.engine as any, status: 'skipped', elapsedMs: 0, message: node ? 'has src' : 'not found' }); continue }
+
+      const engine = this.imageGen.resolveEngine(item.engine as any, mode)
+      if (engine === 'svg') {
+        const r = await this.generateSvgForNodeInternal(doc, node, userPrompt, item as any, providerId, modelId)
+        assets.push(r)
+        if (r.status === 'ok') filled++
+        else if (r.message) warnings.push(`image "${node.name}"：${r.message}（保留渐变占位）`)
+      } else if (engine === 'sana') {
+        const r = await this.imageGen.generateSanaForNode(doc, node, userPrompt, item as any)
+        assets.push(r)
+        if (r.status === 'ok') filled++
+        else if (r.message) warnings.push(`image "${node.name}"：${r.message}（保留渐变占位）`)
+      } else {
+        assets.push({ nodeId: item.nodeId, engine: 'skip', status: 'skipped', elapsedMs: 0 })
+      }
+    }
+    return { warnings, assets }
+  }
+
+  private async generateSvgForNodeInternal(doc: DesignDoc, node: DesignNode, userPrompt: string, planItem: any, providerId?: string, modelId?: string): Promise<ImageAssetResult> {
+    const started = Date.now()
+    try {
+      const { def, key, model } = await this.resolveActiveProvider(providerId, modelId)
+      const { system, user } = buildSvgPrompt(doc, node, userPrompt, planItem)
+      let lastErr: unknown = null
+      for (let i = 0; i < 2; i++) {
+        const msg = i === 0 ? user : `${user}\n\n[上一轮问题] ${(lastErr as Error)?.message || 'SVG 不合法'}。请只输出修正后的JSON。`
+        try {
+          const { text } = await this.callUpstream(def, key, model, system, msg, Math.min(90_000, COMPLETION_TIMEOUT_MS))
+          const asset = parseSvgAsset(text, node.id)
+          const cleaned = sanitizeSvg(asset.svg)
+          const dataUrl = svgToDataUrl(cleaned)
+          if (dataUrl.length >= 500000) throw new Error('SVG 超过 src 长度上限')
+          node.src = dataUrl
+          return { nodeId: node.id, engine: 'svg', status: 'ok', elapsedMs: Date.now() - started, src: dataUrl }
+        } catch (e) { lastErr = e }
+      }
+      return { nodeId: node.id, engine: 'svg', status: 'error', elapsedMs: Date.now() - started, message: (lastErr as Error)?.message || 'SVG 生成失败' }
+    } catch (e: any) {
+      return { nodeId: node.id, engine: 'svg', status: 'error', elapsedMs: Date.now() - started, message: e?.message || 'SVG 生成失败' }
+    }
+  }
+
+  private async resolveActiveProvider(providerId?: string, modelId?: string): Promise<{ def: ProviderDef; key: string | null; model: string }> {
+    const settings = await this.loadSettings()
+    const defs = this.effectiveDefs(settings)
+    const def = defs.find((d) => d.id === (providerId || settings.activeProvider || 'opencode-go')) || defs[0]
+    const { key } = resolveProviderKey(def, settings.overrides?.[def.id])
+    const model = modelId || settings.activeModel || def.defaultModel
+    if (!key && !def.local) {
+      throw new HttpException({ statusCode: 400, message: `provider ${def.id} 未配置可用密钥` }, 400)
+    }
+    return { def, key, model }
   }
 
   private async callUpstream(
@@ -396,9 +749,10 @@ export class AiService {
     model: string,
     system: string,
     user: string,
+    timeoutMs: number = COMPLETION_TIMEOUT_MS,
   ): Promise<{ text: string; rawUsage: unknown }> {
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), COMPLETION_TIMEOUT_MS)
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
     let url: string
     let headers: Record<string, string>
     let body: unknown
@@ -494,6 +848,213 @@ export class AiService {
       clearTimeout(timer)
     }
   }
+
+  async verify(body: any): Promise<any> {
+    const base = (process.env.AI_SERVICE_URL || 'http://localhost:8000').replace(/\/$/, '')
+    const res = await fetch(`${base}/verify/render`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body ?? {}),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new HttpException(
+        { statusCode: res.status, message: (data as any)?.detail || (data as any)?.message || 'AI verify failed', data },
+        res.status as any,
+      )
+    }
+    return data
+  }
+
+  /** DesignDoc -> HTML(exportHtml) -> ai-service Chromium 截图 -> PNG/JPEG base64 */
+  async render(body: any): Promise<any> {
+    const doc = body?.doc as DesignDoc
+    if (!doc || typeof doc !== 'object') {
+      throw new HttpException({ statusCode: 400, message: 'doc is required' }, 400)
+    }
+    if (!doc.name || !Number.isFinite(doc.width) || !Number.isFinite(doc.height) || !Array.isArray(doc.nodes)) {
+      throw new HttpException({ statusCode: 400, message: 'doc 必须包含 name/width/height/nodes' }, 400)
+    }
+    const scale = Math.min(Math.max(Number(body?.scale) || 1, 0.5), 3)
+    const format = body?.format === 'jpeg' ? 'jpeg' : 'png'
+    return this.proxyAiService('/render/design', {
+      method: 'POST',
+      body: {
+        html: exportHtml(doc),
+        width: Math.round(doc.width),
+        height: Math.round(doc.height),
+        scale,
+        format,
+      },
+    })
+  }
+
+  async autofix(body: any): Promise<any> {
+    return this.proxyAiService('/verify/autofix', { method: 'POST', body })
+  }
+
+  async getTask(id: string): Promise<any> {
+    return this.proxyAiService(`/verify/tasks/${encodeURIComponent(id)}`, { method: 'GET' })
+  }
+
+  async stopTask(id: string): Promise<any> {
+    return this.proxyAiService(`/verify/tasks/${encodeURIComponent(id)}/stop`, { method: 'POST', body: {} })
+  }
+
+  async pauseTask(id: string): Promise<any> {
+    return this.proxyAiService(`/verify/tasks/${encodeURIComponent(id)}/pause`, { method: 'POST', body: {} })
+  }
+
+  async resumeTask(id: string): Promise<any> {
+    return this.proxyAiService(`/verify/tasks/${encodeURIComponent(id)}/resume`, { method: 'POST', body: {} })
+  }
+
+  async codegen(body: any): Promise<any> {
+    const target = body?.target || 'react19'
+    const doc = body?.doc as DesignDoc
+    if (!doc) throw new HttpException({ statusCode: 400, message: 'doc is required' }, 400)
+    return generateCodeBundle(target, doc)
+  }
+
+  async startDesignAutofix(body: any): Promise<any> {
+    const id = `dt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+    const doc = body?.doc as DesignDoc
+    const acceptance = Array.isArray(body?.acceptance) ? body.acceptance : []
+    const maxIterations = Number(body?.maxIterations ?? 10)
+    const task: DesignFixTask = { id, status: 'running', iteration: 0, maxIterations, passed: false, failures: [], history: [], doc, updatedAt: new Date().toISOString() }
+    this.designTasks.set(id, task)
+    this.runDesignAutofix(id, doc, acceptance, maxIterations).catch((e) => {
+      const t = this.designTasks.get(id); if (t) { t.status = 'failed'; t.failures = [{ reason: e?.message || 'autofix failed' }]; t.updatedAt = new Date().toISOString() }
+    })
+    return { task_id: id, status: 'running', maxIterations }
+  }
+
+  getDesignTask(id: string) {
+    const t = this.designTasks.get(id)
+    if (!t) throw new HttpException({ statusCode: 404, message: 'task not found' }, 404)
+    return t
+  }
+
+  stopDesignTask(id: string) {
+    const t = this.designTasks.get(id)
+    if (!t) throw new HttpException({ statusCode: 404, message: 'task not found' }, 404)
+    t.stopRequested = true; t.status = 'stopped'; t.updatedAt = new Date().toISOString()
+    return t
+  }
+
+  pauseDesignTask(id: string) {
+    const t = this.designTasks.get(id)
+    if (!t) throw new HttpException({ statusCode: 404, message: 'task not found' }, 404)
+    t.pauseRequested = true; t.status = 'paused'; t.updatedAt = new Date().toISOString()
+    return t
+  }
+
+  resumeDesignTask(id: string) {
+    const t = this.designTasks.get(id)
+    if (!t) throw new HttpException({ statusCode: 404, message: 'task not found' }, 404)
+    t.pauseRequested = false; t.status = 'running'; t.updatedAt = new Date().toISOString()
+    return t
+  }
+
+  private async runDesignAutofix(id: string, doc: DesignDoc, acceptance: any[], maxIterations: number) {
+    let current: DesignDoc = JSON.parse(JSON.stringify(doc))
+    let iteration = 0
+    while (true) {
+      const task = this.designTasks.get(id)
+      if (!task) return
+      if (task.stopRequested) { task.status = 'stopped'; task.updatedAt = new Date().toISOString(); return }
+      if (task.pauseRequested) { task.status = 'paused'; task.updatedAt = new Date().toISOString(); await new Promise((r) => setTimeout(r, 500)); continue }
+      if (maxIterations > 0 && iteration >= maxIterations) {
+        task.status = 'failed'; (task as any).message = 'max_iterations reached'; task.updatedAt = new Date().toISOString(); return
+      }
+      iteration += 1
+      const html = exportHtml(current)
+      const failures = this.checkAcceptance(html, current, acceptance)
+      // optional VLM/rule review from ai-service (strict standards)
+      try {
+        const review = await this.proxyAiService('/verify/vlm-review', { method: 'POST', body: { goal: current.name || 'UI', html, checklist: acceptance.map((a:any)=>String(a.expected||a.description||'')).filter(Boolean) } })
+        if (review && Array.isArray(review.issues)) {
+          for (const it of review.issues) failures.push({ id: `vlm-${iteration}-${failures.length}`, type: 'vlm', description: 'VLM/规则评审', reason: String(it) })
+        }
+      } catch { /* optional */ }
+      const passed = failures.length === 0 && acceptance.length > 0
+      task.iteration = iteration
+      task.failures = failures
+      task.passed = passed
+      task.doc = current
+      task.history.push({ iteration, stage: 'verify', passed, failuresCount: failures.length })
+      task.updatedAt = new Date().toISOString()
+      if (passed) { task.status = 'passed'; return }
+      // patch phase: DesignDoc node-level fixes
+      current = this.patchDesignDoc(current, failures)
+      task.history.push({ iteration, stage: 'fix', action: 'node_patch+vlm_feedback' })
+      task.doc = current
+      task.updatedAt = new Date().toISOString()
+      await new Promise((r) => setTimeout(r, 50))
+    }
+  }
+
+  private checkAcceptance(html: string, doc: DesignDoc, acceptance: any[]) {
+    const failures: any[] = []
+    const allText = flattenNodes(doc.nodes).map((n) => (n.text || '') + ' ' + (n.name || '')).join('\n')
+    for (const item of acceptance) {
+      const expected = String(item?.expected ?? '').trim()
+      const type = item?.type || 'text_exists'
+      if (type === 'text_exists' && expected) {
+        if (!html.includes(expected) && !allText.includes(expected)) {
+          failures.push({ id: item.id, type, description: item.description, reason: `text not found: ${expected}`, suggestion: '添加缺失文本节点' })
+        }
+      } else if (type === 'element_exists') {
+        const selector = String(item?.selector || '')
+        const token = selector.replace('#', '').replace('.', '')
+        if (token && !html.includes(token)) {
+          failures.push({ id: item.id, type, description: item.description, reason: `selector token not found: ${selector}`, suggestion: '补充缺失节点/命名' })
+        }
+      }
+    }
+    return failures
+  }
+
+  private patchDesignDoc(doc: DesignDoc, failures: any[]): DesignDoc {
+    const next: DesignDoc = JSON.parse(JSON.stringify(doc))
+    let yOffset = 40
+    for (const f of failures) {
+      if (f.type === 'text_exists') {
+        const expected = String(f.reason || '').replace('text not found: ', '').trim()
+        if (!expected) continue
+        const exists = flattenNodes(next.nodes).some((n) => (n.text || '').includes(expected))
+        if (exists) continue
+        const node = createNode('text', 40, yOffset, Math.min(600, next.width - 80), 40, {
+          name: `AutoFix ${expected.slice(0, 12)}`,
+          text: expected,
+          fontSize: 24,
+          fontWeight: 700,
+          color: '#1f2329',
+          fill: 'transparent',
+        })
+        next.nodes.push(node)
+        yOffset += 56
+      }
+    }
+    return next
+  }
+
+  private async proxyAiService(path: string, opts: { method: 'GET' | 'POST'; body?: any }): Promise<any> {
+    const base = (process.env.AI_SERVICE_URL || 'http://localhost:8000').replace(/\/$/, '')
+    const res = await fetch(`${base}${path}`, {
+      method: opts.method,
+      headers: { 'Content-Type': 'application/json' },
+      body: opts.method === 'POST' ? JSON.stringify(opts.body ?? {}) : undefined,
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new HttpException(
+        { statusCode: res.status, message: (data as any)?.detail || (data as any)?.message || 'AI service request failed', data },
+        res.status as any,
+      )
+    }
+    return data
+  }
 }
 
 /** 把模型自由文本解析成 JSON 对象：extractJsonLoose -> parse；若是 result/text 包一层字符串再走一次 */
@@ -522,10 +1083,9 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 function defaultsSettings(): AiSettingsData {
-  const provider = process.env.AI_PROVIDER || 'opencode-go'
   return {
-    activeProvider: provider,
-    activeModel: process.env.AI_MODEL || 'glm-5.3-flash',
+    activeProvider: 'opencode-go',
+    activeModel: 'iceman-contributor-free',
     overrides: {},
   }
 }
