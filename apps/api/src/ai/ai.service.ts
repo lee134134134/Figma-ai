@@ -34,7 +34,11 @@ import {
 import type { ImagePlan } from './image-plan'
 
 const COMPLETION_TIMEOUT_MS = 90_000
-const GENERATE_DEADLINE_MS = 240_000
+/** 免费推理模型出 JSON 设计稿较慢（实测 80-160s），给单次调用更宽的预算 */
+const FREE_MODEL_TIMEOUT_MS = 150_000
+/** 剩余预算低于该值就不再发起新一轮（质量重试/换模型）调用 */
+const MIN_RETRY_BUDGET_MS = 120_000
+const GENERATE_DEADLINE_MS = 300_000
 const MODELS_DISCOVERY_TIMEOUT_MS = 4_000
 const MODELS_CACHE_MS = 5 * 60 * 1000
 
@@ -393,7 +397,7 @@ export class AiService {
         let qualityRetries = 0
         let feedback = ''
         let advance = false
-        const maxQualityLoops = (def.id === 'opencode-go' || /free/i.test(model)) ? 3 : 1
+        const maxQualityLoops = (def.id === 'opencode-go' || /free/i.test(model)) ? 2 : 1
         while (!advance) {
           try {
             const remaining = GENERATE_DEADLINE_MS - (Date.now() - startedAt)
@@ -406,7 +410,16 @@ export class AiService {
             const msg = feedback
               ? `${userMessage}\n\n[上一轮问题反馈，请修复并仅输出完整JSON]\n${feedback}`
               : userMessage
-            const { text, rawUsage } = await this.callUpstream(def, key, model, system, msg, Math.min(COMPLETION_TIMEOUT_MS, remaining))
+            const { text, rawUsage } = await this.callUpstream(
+              def,
+              key,
+              model,
+              system,
+              msg,
+              /free/i.test(model) || def.id === 'opencode-go'
+                ? Math.min(FREE_MODEL_TIMEOUT_MS, remaining)
+                : Math.min(COMPLETION_TIMEOUT_MS, remaining),
+            )
             let candidate: DesignDoc
             try {
               candidate = normalizeDesignDoc(parseModelJson(text))
@@ -430,7 +443,8 @@ export class AiService {
               continue
             }
             const issues = this.evaluateDesignDoc(candidate, dto)
-            if (issues.length > 0 && qualityRetries < maxQualityLoops - 1) {
+            const retryBudget = GENERATE_DEADLINE_MS - (Date.now() - startedAt)
+            if (issues.length > 0 && qualityRetries < maxQualityLoops - 1 && retryBudget > MIN_RETRY_BUDGET_MS) {
               qualityRetries++
               feedback = issues.map((x, i) => `${i + 1}. ${x}`).join('\n')
               lastRaw = text
@@ -836,7 +850,7 @@ export class AiService {
         throw new HttpException(
           {
             statusCode: 502,
-            message: '模型调用失败(请求超时 170s)：可换个模型或稍后重试',
+            message: `模型调用失败(请求超时 ${Math.round(timeoutMs / 1000)}s)：可换个模型或稍后重试`,
             provider: def.id,
             model,
           },

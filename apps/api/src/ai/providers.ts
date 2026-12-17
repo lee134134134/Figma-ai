@@ -134,8 +134,8 @@ export function resolveProviderKey(def: ProviderDef, override?: AiOverrideConfig
     // opencode CLI 的现网凭据（Go 订阅 oc_sk_ / 控制台 OAuth access）——零配置自动接入
     const cli = findOpencodeCliCredentials().get(def.id)
     if (cli) return { key: cli, source: 'authfile' }
-    // 旧版 auth.json（sk- 个人 API key，可能已过期）
-    const legacy = def.id === 'opencode' ? findOpencodeAuthKey() : null
+    // 本地 auth.json（opencode-go: oc_sk_…；opencode: sk-/oc_sk_…）——零配置自动接入
+    const legacy = findOpencodeAuthKey()
     if (legacy) return { key: legacy, source: 'authfile' }
   }
   return { key: null, source: null }
