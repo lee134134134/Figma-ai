@@ -78,6 +78,7 @@ input[type=color]{flex:none;width:32px;height:28px;padding:2px;background:#fff;b
 .model-pill:hover{border-color:#1e1e1e;color:#1e1e1e}
 .ai-modes{display:flex;gap:14px;font-size:12px;color:#6f6f6f}
 .ai-modes label{display:flex;align-items:center;gap:6px}
+.ai-sections{display:flex;align-items:center;gap:6px;font-size:12px;color:#6f6f6f}
 
 .prov-card{border:1px solid #e6e6e6;border-radius:12px;padding:12px;background:#fafafa}
 .prov-card.active{border-color:#1e1e1e;background:#fff}

@@ -342,13 +342,13 @@ export function RightPanel() {
             <label className="lbl">技术栈（可组合：前端+后端；同类只能选一个）</label>
             <div className="stack-group">
               <div className="stack-group-title">前端</div>
-              <label className="stack-opt"><input type="checkbox" checked={selFrontend === 'react19'} onChange={() => setSelFrontend(selFrontend === 'react19' ? null : 'react19')} /> React 19（shadcn/ui + TS + zod）</label>
-              <label className="stack-opt"><input type="checkbox" checked={selFrontend === 'vue3'} onChange={() => setSelFrontend(selFrontend === 'vue3' ? null : 'vue3')} /> Vue 3（TS + zod）</label>
+              <label className="stack-opt"><input type="checkbox" checked={selFrontend === 'react19'} onChange={() => setSelFrontend(selFrontend === 'react19' ? null : 'react19')} /> React 19（shadcn/ui + Vite + Oxc + TS）</label>
+              <label className="stack-opt"><input type="checkbox" checked={selFrontend === 'vue3'} onChange={() => setSelFrontend(selFrontend === 'vue3' ? null : 'vue3')} /> Vue 3（shadcn-vue + Vite + Oxc + TS）</label>
             </div>
             <div className="stack-group">
               <div className="stack-group-title">后端</div>
-              <label className="stack-opt"><input type="checkbox" checked={selBackend === 'nestjs'} onChange={() => setSelBackend(selBackend === 'nestjs' ? null : 'nestjs')} /> NestJS + PostgreSQL + Redis + Kafka</label>
-              <label className="stack-opt"><input type="checkbox" checked={selBackend === 'fastapi'} onChange={() => setSelBackend(selBackend === 'fastapi' ? null : 'fastapi')} /> Python FastAPI</label>
+              <label className="stack-opt"><input type="checkbox" checked={selBackend === 'nestjs'} onChange={() => setSelBackend(selBackend === 'nestjs' ? null : 'nestjs')} /> NestJS + Prisma + PostgreSQL + Redis + Kafka</label>
+              <label className="stack-opt"><input type="checkbox" checked={selBackend === 'fastapi'} onChange={() => setSelBackend(selBackend === 'fastapi' ? null : 'fastapi')} /> Python FastAPI + SQLAlchemy</label>
             </div>
           </div>
           <div className="export-actions" style={{ marginTop: 8 }}>
@@ -377,7 +377,7 @@ export function RightPanel() {
             </button>
           </div>
           <div className="muted" style={{ marginTop: 12, fontSize: 11, lineHeight: 1.5 }}>
-            说明：可同时选择一个前端与一个后端组合导出；同类仅可选一个。Vue3/React19/NestJS/FastAPI 完整模板按 TODO 分阶段落地，当前先打通选择与导出流程。
+            说明：可同时选择一个前端与一个后端组合导出；同类仅可选一个。前端导出统一使用 Vite + Oxc 打包（rolldown-vite / oxlint）+ Tailwind v4，样式组件统一使用 shadcn/ui（Vue 侧为 shadcn-vue）；后端为 NestJS/FastAPI 骨架模板。
           </div>
         </div>
       )}

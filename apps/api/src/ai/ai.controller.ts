@@ -21,6 +21,16 @@ export class AiController {
     return this.ai.generate(dto)
   }
 
+  @Post('generate/sections')
+  startSections(@Body() dto: AiGenerateDto) {
+    return this.ai.startSectionTask(dto)
+  }
+
+  @Get('generate/sections/:id')
+  sectionsTask(@Param('id') id: string) {
+    return this.ai.getSectionTask(id)
+  }
+
   @Post('images/plan')
   imagePlan(@Body() dto: ImagePlanDto) {
     return this.ai.planImages(dto as any)

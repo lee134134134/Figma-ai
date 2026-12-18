@@ -22,6 +22,13 @@ import {
   buildEditUserMessage,
 } from './prompt'
 import {
+  buildSectionPrompt,
+  collectPalette,
+  mergeSectionDocs,
+  planSections,
+} from './sections'
+import type { SectionPart } from './sections'
+import {
   buildImagePlanPrompt,
   parseImagePlan,
   buildSvgPrompt,
@@ -35,10 +42,12 @@ import type { ImagePlan } from './image-plan'
 
 const COMPLETION_TIMEOUT_MS = 90_000
 /** 免费推理模型出 JSON 设计稿较慢（实测 80-160s），给单次调用更宽的预算 */
-const FREE_MODEL_TIMEOUT_MS = 150_000
-/** 剩余预算低于该值就不再发起新一轮（质量重试/换模型）调用 */
-const MIN_RETRY_BUDGET_MS = 120_000
-const GENERATE_DEADLINE_MS = 300_000
+const FREE_MODEL_TIMEOUT_MS = 300_000
+/** 剩余预算低于该值就不再发起新一轮（质量重试/换模型）调用；一次完整生成约需 200s+ */
+const MIN_RETRY_BUDGET_MS = 200_000
+const GENERATE_DEADLINE_MS = 420_000
+/** 复杂页面 JSON 实测可达 15k tokens（含推理），上限放宽避免截断导致解析失败 */
+const COMPLETION_MAX_TOKENS = 24_000
 const MODELS_DISCOVERY_TIMEOUT_MS = 4_000
 const MODELS_CACHE_MS = 5 * 60 * 1000
 
@@ -76,11 +85,27 @@ type ImageTask = {
   error?: string
 }
 
+type SectionTask = {
+  id: string
+  status: 'running' | 'done' | 'error'
+  startedAt: number
+  updatedAt: number
+  width: number
+  name: string
+  background: string
+  model: string
+  sections: Array<{ name: string; status: 'pending' | 'running' | 'done' | 'failed'; ms?: number; error?: string }>
+  /** 每完成一个栏目即更新为当前拼接结果，可渐进渲染 */
+  doc?: DesignDoc
+  error?: string
+}
+
 @Injectable()
 export class AiService {
   private modelsCache = new Map<string, { models: string[]; at: number }>()
   private designTasks = new Map<string, DesignFixTask>()
   private imageTasks = new Map<string, ImageTask>()
+  private sectionTasks = new Map<string, SectionTask>()
 
   constructor(private readonly prisma: PrismaService, private readonly imageGen: ImageGenService) {}
 
@@ -334,6 +359,7 @@ export class AiService {
     elapsedMs: number
     usage?: unknown
   }> {
+    if (dto.sections && dto.mode !== 'edit') return this.generateSectioned(dto)
     const settings = await this.loadSettings()
     const requested = this.normalizeProviderId(dto.provider)
     const defs = this.effectiveDefs(settings)
@@ -410,6 +436,7 @@ export class AiService {
             const msg = feedback
               ? `${userMessage}\n\n[上一轮问题反馈，请修复并仅输出完整JSON]\n${feedback}`
               : userMessage
+            const callStartedAt = Date.now()
             const { text, rawUsage } = await this.callUpstream(
               def,
               key,
@@ -420,10 +447,15 @@ export class AiService {
                 ? Math.min(FREE_MODEL_TIMEOUT_MS, remaining)
                 : Math.min(COMPLETION_TIMEOUT_MS, remaining),
             )
+            const callMs = Date.now() - callStartedAt
             let candidate: DesignDoc
             try {
               candidate = normalizeDesignDoc(parseModelJson(text))
+              console.log(
+                `[ai] generate ${def.id}/${model} ${Math.round(callMs / 1000)}s out=${text.length}ch parse=ok nodes=${flattenNodes(candidate.nodes).length}`,
+              )
             } catch {
+              console.log(`[ai] generate ${def.id}/${model} ${Math.round(callMs / 1000)}s out=${text.length}ch parse=fail head=${JSON.stringify(text.slice(0, 80))}`)
               lastRaw = text
               lastErr = new HttpException(
                 {
@@ -458,6 +490,9 @@ export class AiService {
             break outer
           } catch (err) {
             if (err instanceof HttpException && err.getStatus() === 502) {
+              const payload = err.getResponse() as Record<string, unknown>
+              // 超时不再静默换模型（否则报错里的 model 会和用户所选不一致），直接反馈
+              if (payload.code === 'timeout') throw err
               lastErr = err
               advance = true
               continue // 限额/过期/上游不可用 → 下一模型或下一 provider
@@ -521,6 +556,114 @@ export class AiService {
       ...(imageAssets.length ? { imageAssets } : {}),
       ...(imageWarnings.length ? { imageWarnings } : {}),
     } as any
+  }
+
+  // ---------------- 分栏目生成（sectioned generation） ----------------
+
+  /** 异步分栏目任务：立即返回 taskId，前端轮询可拿到逐栏目进度与部分设计稿 */
+  startSectionTask(dto: AiGenerateDto) {
+    this.cleanupSectionTasks()
+    const plan = planSections(dto.prompt)
+    const task: SectionTask = {
+      id: `sec_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+      status: 'running',
+      startedAt: Date.now(),
+      updatedAt: Date.now(),
+      width: dto.width || 1440,
+      name: (dto.prompt || '页面设计').slice(0, 40),
+      background: '#F5F6F8',
+      model: dto.model || '',
+      sections: plan.map((s) => ({ name: s.name, status: 'pending' as const })),
+    }
+    this.sectionTasks.set(task.id, task)
+    void this.runSectionTask(task, dto).catch((e) => {
+      task.status = 'error'
+      task.error = (e as any)?.message || 'unknown error'
+      task.updatedAt = Date.now()
+    })
+    return { taskId: task.id, sections: task.sections.map((s) => s.name) }
+  }
+
+  getSectionTask(id: string) {
+    const t = this.sectionTasks.get(id)
+    if (!t) throw new HttpException({ statusCode: 404, message: 'section task not found' }, 404)
+    return t
+  }
+
+  private cleanupSectionTasks(maxAgeMs = 30 * 60 * 1000) {
+    const now = Date.now()
+    for (const [id, t] of this.sectionTasks.entries()) {
+      if (t.status !== 'running' && now - t.updatedAt > maxAgeMs) this.sectionTasks.delete(id)
+    }
+  }
+
+  /** 同步分栏目生成：逐栏目生成后拼接为一张完整设计稿 */
+  private async generateSectioned(dto: AiGenerateDto): Promise<any> {
+    const plan = planSections(dto.prompt)
+    const task: SectionTask = {
+      id: `sec_${Date.now().toString(36)}`,
+      status: 'running',
+      startedAt: Date.now(),
+      updatedAt: Date.now(),
+      width: dto.width || 1440,
+      name: (dto.prompt || '页面设计').slice(0, 40),
+      background: '#F5F6F8',
+      model: dto.model || '',
+      sections: plan.map((s) => ({ name: s.name, status: 'pending' as const })),
+    }
+    await this.runSectionTask(task, dto)
+    if (!task.doc) {
+      const failed = task.sections
+        .filter((s) => s.status === 'failed')
+        .map((s) => `${s.name}: ${s.error || ''}`)
+        .join('; ')
+      throw new HttpException(
+        { statusCode: 502, message: `分栏目生成失败：${failed || task.error || '所有栏目均失败'}`, provider: 'opencode-go', model: dto.model || '' },
+        502,
+      )
+    }
+    return {
+      doc: task.doc,
+      provider: 'opencode-go',
+      model: task.model,
+      elapsedMs: Date.now() - task.startedAt,
+      usage: { sections: task.sections },
+    }
+  }
+
+  private async runSectionTask(task: SectionTask, dto: AiGenerateDto): Promise<void> {
+    const plan = planSections(dto.prompt)
+    const palette = new Set<string>()
+    const parts: SectionPart[] = []
+    for (let i = 0; i < plan.length; i++) {
+      const entry = task.sections[i]
+      entry.status = 'running'
+      task.updatedAt = Date.now()
+      const t0 = Date.now()
+      try {
+        const res = await this.generate({
+          ...dto,
+          sections: false,
+          prompt: buildSectionPrompt(dto.prompt, plan, i, [...palette]),
+        })
+        parts.push({ name: plan[i].name, doc: res.doc, ms: Date.now() - t0 })
+        collectPalette(res.doc, palette)
+        entry.status = 'done'
+        entry.ms = Date.now() - t0
+        if (res.model) task.model = res.model
+        if (parts.length === 1 && res.doc.background) task.background = res.doc.background
+        task.doc = mergeSectionDocs(parts, task.width, task.name, task.background)
+        console.log(`[ai] section ${i + 1}/${plan.length} "${plan[i].name}" ok ${Math.round((entry.ms || 0) / 1000)}s`)
+      } catch (e) {
+        entry.status = 'failed'
+        entry.error = (e as any)?.message || 'unknown error'
+        console.warn(`[ai] section ${i + 1}/${plan.length} "${plan[i].name}" failed: ${entry.error}`)
+      }
+      task.updatedAt = Date.now()
+    }
+    task.status = task.doc ? 'done' : 'error'
+    if (!task.doc) task.error = '所有栏目均生成失败'
+    task.updatedAt = Date.now()
   }
 
   async planImages(dto: { doc: DesignDoc; prompt: string; provider?: string; model?: string }): Promise<{ plan: ImagePlan; provider: string; model: string }> {
@@ -779,7 +922,7 @@ export class AiService {
       }
       body = {
         model,
-        max_tokens: 8000,
+        max_tokens: COMPLETION_MAX_TOKENS,
         system,
         messages: [{ role: 'user', content: user }],
       }
@@ -794,7 +937,7 @@ export class AiService {
           { role: 'user', content: user },
         ],
         temperature: 0.7,
-        max_tokens: 8000,
+        max_tokens: COMPLETION_MAX_TOKENS,
       }
     }
     headers['user-agent'] = CLIENT_UA
@@ -850,6 +993,7 @@ export class AiService {
         throw new HttpException(
           {
             statusCode: 502,
+            code: 'timeout',
             message: `模型调用失败(请求超时 ${Math.round(timeoutMs / 1000)}s)：可换个模型或稍后重试`,
             provider: def.id,
             model,

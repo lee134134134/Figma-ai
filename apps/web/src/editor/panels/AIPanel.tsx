@@ -10,12 +10,18 @@ export function AIPanel({ onPageCreated }: { onPageCreated: (page: { id: string;
   const { doc, projectId, aiLoading, set } = useEditor()
   const [prompt, setPrompt] = useState('')
   const [mode, setMode] = useState<'create' | 'edit'>('create')
+  const [sections, setSections] = useState(false)
 
   const generate = async () => {
     if (!prompt.trim()) return
     set({ aiLoading: true })
     try {
-      const r = await post<{ doc: DesignDoc; imageWarnings?: string[] }>('/api/ai/generate', { prompt, mode, doc: mode === 'edit' ? doc : undefined })
+      const r = await post<{ doc: DesignDoc; imageWarnings?: string[] }>('/api/ai/generate', {
+        prompt,
+        mode,
+        sections: mode === 'create' ? sections : undefined,
+        doc: mode === 'edit' ? doc : undefined,
+      })
       if (mode === 'create') {
         if (!projectId) throw new Error('缺少项目')
         const page = await post<{ id: string; name: string; doc: DesignDoc }>(`/api/projects/${projectId}/pages`, { name: r.doc.name?.slice(0, 20) || 'AI 页面', doc: r.doc })
@@ -42,6 +48,11 @@ export function AIPanel({ onPageCreated }: { onPageCreated: (page: { id: string;
         <label><input type="radio" checked={mode === 'create'} onChange={() => setMode('create')} /> 生成新页面</label>
         <label><input type="radio" checked={mode === 'edit'} onChange={() => setMode('edit')} /> 调整当前页面</label>
       </div>
+      {mode === 'create' && (
+        <label className="ai-sections">
+          <input type="checkbox" checked={sections} onChange={(e) => setSections(e.target.checked)} /> 分栏目生成（更稳，适合免费模型）
+        </label>
+      )}
       <button className="primary" disabled={aiLoading || !prompt.trim()} onClick={generate}>{aiLoading ? '生成中…' : '生成'}</button>
     </div>
   )

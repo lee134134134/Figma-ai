@@ -1,4 +1,4 @@
-import { IsIn, IsNotEmpty, IsNumber, IsObject, IsOptional, IsString } from 'class-validator'
+import { IsBoolean, IsIn, IsNotEmpty, IsNumber, IsObject, IsOptional, IsString } from 'class-validator'
 
 export class AiGenerateDto {
   @IsString()
@@ -23,6 +23,10 @@ export class AiGenerateDto {
   @IsOptional()
   @IsNumber()
   width?: number
+
+  @IsOptional()
+  @IsBoolean()
+  sections?: boolean
 
   @IsOptional()
   generateImages?: boolean
