@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Undo2, Redo2, Plus, Download, Settings } from 'lucide-react'
 import type { DesignDoc } from '@runui-ai/shared'
-import { boundsOfDoc, exportHtml, exportReact } from '@runui-ai/shared'
+import { boundsOfDoc, exportHtml, exportReactComponentBundle, exportVueComponentBundle } from '@runui-ai/shared'
+import type { GeneratedFile } from '@runui-ai/shared'
 import { get, patch, post, del } from '../api/client'
 import { toast } from './components/Toast'
 import { useEditor } from './store'
-import { copySelected, duplicateSelected, pasteClipboard, redo, removeSelected, reorderSelected, setDoc, undo } from './commands'
+import { copySelected, duplicateSelected, nudgeSelected, pasteClipboard, redo, removeSelected, reorderSelected, setDoc, undo } from './commands'
 import { clamp } from './geom'
 import { CanvasStage } from './canvas/CanvasStage'
 import { LeftPanel } from './panels/LeftPanel'
@@ -16,6 +17,19 @@ import { ModelModal } from './panels/ModelModal'
 function download(name: string, content: string, type: string) {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([content], { type })); a.download = name; a.click(); URL.revokeObjectURL(a.href)
+}
+
+function downloadBlob(name: string, blob: Blob) {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob); a.download = name; a.click(); URL.revokeObjectURL(a.href)
+}
+
+async function downloadZip(name: string, files: GeneratedFile[]) {
+  const JSZip = (await import('jszip')).default
+  const zip = new JSZip()
+  for (const f of files) zip.file(f.path, f.content)
+  const blob = await zip.generateAsync({ type: 'blob' })
+  downloadBlob(name, blob)
 }
 
 export function EditorScreen({ projectId, onBack }: { projectId: string; onBack: () => void }) {
@@ -87,6 +101,14 @@ export function EditorScreen({ projectId, onBack }: { projectId: string; onBack:
       if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSelected(); return }
       if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeSelected(); return }
       if (e.key === 'Escape') { e.preventDefault(); set({ selection: [], tool: 'select' }); return }
+      if (!mod && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault()
+        const step = e.shiftKey ? 10 : 1
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
+        nudgeSelected(dx, dy)
+        return
+      }
       if (e.key === ']') { e.preventDefault(); reorderSelected(e.shiftKey ? 'front' : 'forward'); return }
       if (e.key === '[') { e.preventDefault(); reorderSelected(e.shiftKey ? 'bottom' : 'back'); return }
       if (!mod) {
@@ -135,7 +157,8 @@ export function EditorScreen({ projectId, onBack }: { projectId: string; onBack:
           <div className="rel"><button className="icon-btn" onClick={() => setExportOpen(!exportOpen)} title="导出"><Download size={16} /></button>
             {exportOpen && doc && <div className="ctx-menu" style={{ right: 0, top: 28 }} onMouseLeave={() => setExportOpen(false)}>
               <button onClick={() => { download(`${doc.name}.html`, exportHtml(doc), 'text/html'); setExportOpen(false) }}>下载 HTML</button>
-              <button onClick={() => { download(`${doc.name}.tsx`, exportReact(doc), 'text/plain'); setExportOpen(false) }}>下载 React TSX</button>
+              <button onClick={() => { void downloadZip(`${doc.name}-react-component.zip`, exportReactComponentBundle(doc)); setExportOpen(false) }}>下载 React 组件包</button>
+              <button onClick={() => { void downloadZip(`${doc.name}-vue-component.zip`, exportVueComponentBundle(doc)); setExportOpen(false) }}>下载 Vue 组件包</button>
             </div>}
           </div>
           <button className="icon-btn" onClick={() => set({ modelModalOpen: true })} title="模型设置"><Settings size={16} /></button>
@@ -148,7 +171,7 @@ export function EditorScreen({ projectId, onBack }: { projectId: string; onBack:
         <div className="canvas-wrap"><CanvasStage /></div>
         <RightPanel />
       </div>
-      <div className="statusbar">画布 {doc?.width}×{doc?.height} · 节点 {doc?.nodes.length ?? 0} · 空格拖拽 · Ctrl+滚轮缩放 · Ctrl+S 保存 · UI2C: 理解→规划→DSL→生成→验证→修复→Docker</div>
+      <div className="statusbar">画布 {doc?.width}×{doc?.height} · 节点 {doc?.nodes.length ?? 0} · 空格拖拽 · Ctrl+滚轮缩放 · 方向键微调(Shift×10) · Ctrl+S 保存 · UI2C: 理解→规划→DSL→生成→验证→修复→Docker</div>
       <ModelModal />
     </div>
   )

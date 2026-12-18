@@ -178,6 +178,7 @@ function frontendCommonFiles(doc: DesignDoc, framework: 'react' | 'vue'): Genera
           react: '^19.1.0',
           'react-dom': '^19.1.0',
           'tailwind-merge': '^3.0.0',
+          zod: '^3.25.0',
         }
       : {
           'class-variance-authority': '^0.7.1',
@@ -186,6 +187,7 @@ function frontendCommonFiles(doc: DesignDoc, framework: 'react' | 'vue'): Genera
           'reka-ui': '^2.0.0',
           'tailwind-merge': '^3.0.0',
           vue: '^3.5.0',
+          zod: '^3.25.0',
         },
     devDependencies: {
       '@tailwindcss/vite': '^4.0.0',
@@ -201,6 +203,7 @@ function frontendCommonFiles(doc: DesignDoc, framework: 'react' | 'vue'): Genera
             'vue-tsc': '^3.0.0',
           }),
       oxlint: '^1.0.0',
+      sass: '^1.86.0',
       tailwindcss: '^4.0.0',
       typescript: '^5.9.0',
       // Vite + Oxc：vite 指向 rolldown-vite（Rolldown 由 Oxc 驱动）

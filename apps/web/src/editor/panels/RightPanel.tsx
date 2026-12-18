@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import type { DesignNode } from '@runui-ai/shared'
-import { findNode, findParentOf, exportHtml, exportReact } from '@runui-ai/shared'
+import { findNode, findParentOf, exportHtml, exportReactComponentBundle, exportVueComponentBundle, generateMonorepo } from '@runui-ai/shared'
+import type { GeneratedFile } from '@runui-ai/shared'
 import { AlignLeft, AlignCenter, AlignRight, AlignStartVertical, AlignCenterVertical, AlignEndVertical, StretchHorizontal, StretchVertical, Download, CheckCircle2, XCircle, Play } from 'lucide-react'
 import { useEditor } from '../store'
 import { updateNodeMeta, commit } from '../commands'
@@ -13,6 +14,14 @@ function download(name: string, content: string, type: string) {
 function downloadBlob(name: string, blob: Blob) {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob); a.download = name; a.click(); URL.revokeObjectURL(a.href)
+}
+
+async function downloadZip(name: string, files: GeneratedFile[]) {
+  const JSZip = (await import('jszip')).default
+  const zip = new JSZip()
+  for (const f of files) zip.file(f.path, f.content)
+  const blob = await zip.generateAsync({ type: 'blob' })
+  downloadBlob(name, blob)
 }
 
 function base64ToBlob(b64: string, type: string): Blob {
@@ -360,24 +369,27 @@ export function RightPanel() {
               </select>
               <button className="primary full" disabled={!doc || pngBusy} onClick={exportPng}><Download size={14} /> {pngBusy ? '渲染中…' : '导出 PNG'}</button>
             </div>
-            <button className="btn-secondary full" disabled={!doc} onClick={() => doc && download(`${doc.name}.tsx`, exportReact(doc), 'text/plain')}><Download size={14} /> 下载 React TSX（当前）</button>
+            <button className="btn-secondary full" disabled={!doc} onClick={() => doc && void downloadZip(`${doc.name}-react-component.zip`, exportReactComponentBundle(doc))}><Download size={14} /> 下载 React 组件包（TS+SCSS+Zod）</button>
+            <button className="btn-secondary full" disabled={!doc} onClick={() => doc && void downloadZip(`${doc.name}-vue-component.zip`, exportVueComponentBundle(doc))}><Download size={14} /> 下载 Vue 组件包（TS+SCSS+Zod）</button>
             <button className="btn-secondary full" disabled={!doc || (!selFrontend && !selBackend)} onClick={async () => {
               if (!doc) return
-              const targets: Array<'react19'|'vue3'|'nestjs'|'fastapi'> = []
-              if (selFrontend) targets.push(selFrontend)
-              if (selBackend) targets.push(selBackend)
-              for (const t of targets) {
-                const res = await fetch('/api/ai/codegen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: t, doc }) })
-                const data = await res.json()
-                if (!res.ok) { alert(`${t} 生成失败: ${data?.message || '未知错误'}`); return }
-                download(`${doc.name}.${t}.bundle.json`, JSON.stringify(data, null, 2), 'application/json')
+              try {
+                const files = generateMonorepo({
+                  name: doc.name,
+                  doc,
+                  frontend: selFrontend,
+                  backend: selBackend,
+                })
+                await downloadZip(`${doc.name}-monorepo.zip`, files)
+              } catch (e: any) {
+                alert(e?.message || '导出失败')
               }
             }}>
-              <Download size={14} /> 生成并导出选中代码包{(selFrontend || selBackend) ? `（${[selFrontend, selBackend].filter(Boolean).length} 项）` : ''}
+              <Download size={14} /> 生成并导出 Monorepo 代码包{(selFrontend || selBackend) ? `（${[selFrontend, selBackend].filter(Boolean).join(' + ')}）` : ''}
             </button>
           </div>
           <div className="muted" style={{ marginTop: 12, fontSize: 11, lineHeight: 1.5 }}>
-            说明：可同时选择一个前端与一个后端组合导出；同类仅可选一个。前端导出统一使用 Vite + Oxc 打包（rolldown-vite / oxlint）+ Tailwind v4，样式组件统一使用 shadcn/ui（Vue 侧为 shadcn-vue）；后端为 NestJS/FastAPI 骨架模板。
+            说明：单组件导出为 TS+SCSS Module+Zod+types 的专业组件包（zip）。代码包导出为 Monorepo（apps/web + apps/api + packages/tsconfig，pnpm+turbo）zip；前端统一 Vite+Oxc（rolldown-vite/oxlint）+Tailwind v4+shadcn/ui，后端 NestJS/FastAPI 模板，可按前后端选择组合。
           </div>
         </div>
       )}

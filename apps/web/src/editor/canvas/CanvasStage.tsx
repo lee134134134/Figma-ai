@@ -6,10 +6,12 @@ import { addNode, mutateLive, snapshot, updateNodeMeta } from '../commands'
 import { clamp, screenToWorld, worldBounds } from '../geom'
 import { NodeView } from './NodeView'
 import { SelectionLayer } from './SelectionLayer'
+import { collectTargets, selectionBounds, snapMove } from './guides'
+import type { GuideLine, Rect } from './guides'
 
 type Drag =
   | { kind: 'pan'; sx: number; sy: number; ox: number; oy: number }
-  | { kind: 'move'; ids: string[]; start: { x: number; y: number }; origins: Record<string, { x: number; y: number }> }
+  | { kind: 'move'; ids: string[]; start: { x: number; y: number }; origins: Record<string, { x: number; y: number }>; bounds: Rect; targets: Rect[] }
   | { kind: 'resize'; id: string; handle: string; startW: { x: number; y: number }; box: { x: number; y: number; w: number; h: number }; poff: { x: number; y: number } }
   | { kind: 'draw'; tool: string; startW: { x: number; y: number }; src?: string }
 
@@ -19,6 +21,7 @@ export function CanvasStage() {
   const drag = useRef<Drag | null>(null)
   const [space, setSpace] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
+  const [guides, setGuides] = useState<GuideLine[]>([])
 
   const toWorld = useCallback((e: { clientX: number; clientY: number }) => {
     const r = ref.current?.getBoundingClientRect()
@@ -85,7 +88,9 @@ export function CanvasStage() {
         snapshot()
         const origins: Record<string, { x: number; y: number }> = {}
         movable.forEach((id) => { const n = findNode(doc.nodes, id)!; origins[id] = { x: n.x, y: n.y } })
-        drag.current = { kind: 'move', ids: movable, start: w, origins }
+        const bounds = selectionBounds(doc.nodes, movable) || { x: 0, y: 0, w: 0, h: 0 }
+        const targets = collectTargets(doc.nodes, movable, doc.width, doc.height)
+        drag.current = { kind: 'move', ids: movable, start: w, origins, bounds, targets }
       }
       ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
     } else {
@@ -98,7 +103,15 @@ export function CanvasStage() {
     if (d.kind === 'pan') { set({ viewport: { ...useEditor.getState().viewport, x: d.ox + e.clientX - d.sx, y: d.oy + e.clientY - d.sy } }); return }
     const w = toWorld(e)
     if (d.kind === 'move') {
-      const dx = w.x - d.start.x, dy = w.y - d.start.y
+      const rawDx = w.x - d.start.x
+      const rawDy = w.y - d.start.y
+      const proposed = { x: d.bounds.x + rawDx, y: d.bounds.y + rawDy, w: d.bounds.w, h: d.bounds.h }
+      const moved = Math.hypot(rawDx, rawDy) > 1
+      const zoom = useEditor.getState().viewport.zoom
+      const snap = (!moved || e.metaKey || e.ctrlKey) ? { dx: 0, dy: 0, guides: [] as GuideLine[] } : snapMove(proposed, d.targets, 5 / zoom)
+      const dx = rawDx + snap.dx
+      const dy = rawDy + snap.dy
+      setGuides(snap.guides)
       mutateLive((doc2) => { d.ids.forEach((id) => { const n = findNode(doc2.nodes, id); if (n) { n.x = Math.round(d.origins[id].x + dx); n.y = Math.round(d.origins[id].y + dy) } }) })
     } else if (d.kind === 'resize') {
       const dx = w.x - d.startW.x, dy = w.y - d.startW.y
@@ -124,6 +137,7 @@ export function CanvasStage() {
       addNode(createNode(d.tool as NodeType, x, y, Math.max(ww, d.tool === 'text' ? 80 : 8), Math.max(hh, d.tool === 'text' ? 24 : 8), patch))
     }
     drag.current = null
+    setGuides([])
     try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId) } catch {}
   }
 
@@ -140,12 +154,33 @@ export function CanvasStage() {
         ))}
         <SelectionLayer nodes={doc.nodes} selection={selection} />
       </div>
+      <GuidesLayer guides={guides} viewport={viewport} />
       <ZoomControls />
     </div>
   )
 }
 
 type NodeType = 'frame' | 'text' | 'rect' | 'ellipse' | 'image'
+
+function GuidesLayer({ guides, viewport }: { guides: GuideLine[]; viewport: { x: number; y: number; zoom: number } }) {
+  if (!guides.length) return null
+  return (
+    <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden' }}>
+      {guides.map((g, i) => {
+        if (g.axis === 'x') {
+          const left = g.x * viewport.zoom + viewport.x
+          const top = g.y1 * viewport.zoom + viewport.y
+          const height = Math.max(0, (g.y2 - g.y1) * viewport.zoom)
+          return <div key={i} style={{ position: 'absolute', left, top, width: 0, height, borderLeft: '1px dashed #ff2d8a' }} />
+        }
+        const top = g.y * viewport.zoom + viewport.y
+        const left = g.x1 * viewport.zoom + viewport.x
+        const width = Math.max(0, (g.x2 - g.x1) * viewport.zoom)
+        return <div key={i} style={{ position: 'absolute', left, top, width, height: 0, borderTop: '1px dashed #ff2d8a' }} />
+      })}
+    </div>
+  )
+}
 
 function ZoomControls() {
   const { viewport, set, doc } = useEditor()

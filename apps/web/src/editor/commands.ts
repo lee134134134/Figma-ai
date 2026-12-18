@@ -137,3 +137,21 @@ export function reorderSelected(dir: 'forward' | 'back' | 'front' | 'bottom') {
     arr.splice(idx, 0, node)
   })
 }
+
+export function nudgeSelected(dx: number, dy: number) {
+  const { selection, doc } = useEditor.getState()
+  if (!doc || !selection.length) return
+  const movable = selection.filter((id) => {
+    const n = findNode(doc.nodes, id)
+    return !!n && !n.locked
+  })
+  if (!movable.length) return
+  commit((d) => {
+    for (const id of movable) {
+      const n = findNode(d.nodes, id)
+      if (!n || n.locked) continue
+      n.x = Math.round(n.x + dx)
+      n.y = Math.round(n.y + dy)
+    }
+  })
+}
