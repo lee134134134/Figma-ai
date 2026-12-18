@@ -100,7 +100,7 @@ pnpm dev
 ## 说明
 
 - 前端页面组件已按大厂组件规范拆分：TSX/Vue + SCSS Module + Zod Schema + Types + Motion + index barrel。
-- 内置交互动效：入场动画、hover 提升、press 反馈、过渡令牌（motion tokens）、`prefers-reduced-motion` 降级。
+- 内置交互动效：入场动画、hover 提升、press 反馈、过渡令牌（motion tokens）、\`prefers-reduced-motion\` 降级。
 - 生成结果基于设计稿：${opts.doc.name}（${opts.doc.width}×${opts.doc.height}）。
 `
 }
